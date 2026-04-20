@@ -1,0 +1,16 @@
+[project]
+name = "fraud-detection-agent"
+version = "0.1.0"
+description = "Stage 3 MAF fraud-detection agent hosted on Azure AI Foundry (container_app kind)."
+requires-python = ">=3.12"
+dependencies = [
+    "agent-framework>=1.0.1",
+    "azure-identity>=1.25.0",
+    "fastapi>=0.136.0",
+    "uvicorn[standard]>=0.44.0",
+    "httpx>=0.28.1",
+    "pydantic>=2.13.0",
+    "mcp>=1.27.0",
+    "azure-monitor-opentelemetry>=1.8.7",
+    "opentelemetry-instrumentation-fastapi>=0.61b0",
+]

@@ -1,0 +1,4 @@
+environment:
+  - foundry-talk/dev
+config:
+  azure-native:location: swedencentral

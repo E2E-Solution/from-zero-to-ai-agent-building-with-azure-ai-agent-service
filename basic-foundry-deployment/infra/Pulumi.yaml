@@ -1,0 +1,18 @@
+name: foundry-talk-basic
+description: Stage 2 — declarative `prompt` fraud-detection agent on Azure AI Foundry.
+runtime:
+  name: python
+  options:
+    toolchain: uv
+    virtualenv: .venv
+config:
+  pulumi:tags:
+    value:
+      pulumi:template: ""
+packages:
+  azurefoundry:
+    source: terraform-provider
+    version: 0.8.1
+    parameters:
+      - registry.terraform.io/dirien/azurefoundry
+      - 0.4.0

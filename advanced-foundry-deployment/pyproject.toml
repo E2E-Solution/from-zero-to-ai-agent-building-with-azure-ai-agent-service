@@ -1,0 +1,10 @@
+[project]
+name = "foundry-talk-advanced"
+version = "0.1.0"
+description = "Stage 3 demo runner — multi-scenario fraud-detection invocations against the hosted Foundry agent."
+requires-python = ">=3.11"
+dependencies = [
+    "azure-ai-projects>=2.1.0",
+    "azure-identity>=1.25.0",
+    "httpx>=0.28.1",
+]

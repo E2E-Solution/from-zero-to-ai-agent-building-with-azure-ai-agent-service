@@ -1,0 +1,13 @@
+[project]
+name = "fraud-detection-local"
+version = "0.1.0"
+description = "Stage 1 — fraud detection agent on your laptop with MAF + Foundry Local."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "agent-framework-foundry-local",
+    "pydantic>=2.0",
+]
+
+[tool.uv]
+prerelease = "allow"

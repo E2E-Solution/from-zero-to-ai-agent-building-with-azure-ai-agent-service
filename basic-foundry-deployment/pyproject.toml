@@ -1,0 +1,10 @@
+[project]
+name = "foundry-talk-basic-client"
+version = "0.1.0"
+description = "Stage 2 Responses-API client — invokes the deployed Foundry fraud-detection agent."
+requires-python = ">=3.11"
+dependencies = [
+    "azure-ai-projects>=1.0.0",
+    "azure-identity>=1.19.0",
+    "openai>=1.54.0",
+]

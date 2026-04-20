@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# uv
+uv.lock
+
+# Pulumi
+Pulumi.*.yaml.bak
+*.pulumi-state.json
+
+# Node / Vite
+node_modules/
+dist/
+.vite/
+
+# Env files (never check these in)
+.env
+.env.*
+!.env.example
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Build artefacts
+*.log
+*.pid
+*.egg-info/
+
+# Generated test output from agent demos
+out/
+*.png
+!docs/*.png
+!img/*.png
+
+# Local-only signing material — never commit
+keys/
+
+# Claude Code harness state
+.claude/

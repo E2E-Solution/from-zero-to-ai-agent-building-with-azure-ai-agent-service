@@ -1,0 +1,9 @@
+[project]
+name = "mcp-risk-server"
+version = "0.1.0"
+description = "Stage 3 FastMCP risk-scoring server — runs as an Azure Container App behind Easy Auth."
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=3.2.0",
+    "uvicorn[standard]>=0.44.0",
+]
