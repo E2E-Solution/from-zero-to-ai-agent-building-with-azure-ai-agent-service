@@ -49,5 +49,4 @@ keys/
 
 # Claude Code harness state
 .claude/
-.slides
-slides/
+slides/**
