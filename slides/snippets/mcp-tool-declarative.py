@@ -1,0 +1,9 @@
+foundry.AgentV2ToolArgs(
+    type="mcp",
+    mcp=foundry.AgentV2ToolMcpArgs(
+        server_label="aurora-risk",
+        server_url=mcp_url,
+        project_connection_id=mcp_connection.id,
+        require_approval="never",
+    ),
+)

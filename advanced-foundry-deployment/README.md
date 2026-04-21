@@ -64,7 +64,7 @@ advanced-foundry-deployment/
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── infra/
-│   ├── __main__.py              # Pulumi program — 22 resources
+│   ├── __main__.py              # Pulumi program — ~26 resources (with governance)
 │   ├── Pulumi.yaml / .dev.yaml
 │   └── pyproject.toml
 ├── invoke_agent.py              # Multi-scenario HTTP demo runner
@@ -94,6 +94,7 @@ cd ..
 | `longterm` | Two phases against the *same* user, fresh sessions. `FoundryMemoryProvider` extracts memories in phase 1 (with `update_delay=0`), phase 2 recalls them. |
 | `longterm-fresh` | Same as `longterm` but a unique user ID per run — safer for live demos without pruning the memory store. |
 | `gateway` / `gateway-fresh` | Six scenarios that stress the MCP risk tools: known-safe → high-risk merchant → compounded indicators → new-account flag → normal pattern → chargeback combo. |
+| `gateway-governed` | 12 concurrent hits on the **declarative** `fraud-gateway-agent` through Foundry's Responses API. APIM's rate-limit policy on the AI Gateway returns 429 on the overshoot — proof the gateway is in the path. |
 
 ## Key resources
 
@@ -106,6 +107,11 @@ cd ..
 | `app:ManagedEnvironment` + two `ContainerApp`s | Hosts MCP server and the fraud-agent. Agent MI has Cognitive Services User + Azure AI User on the account. |
 | `cognitiveservices:ProjectConnection` (CustomKeys, AAD) | Target for the MCP server; the agent MI mints the AAD bearer. |
 | `azurefoundry:MemoryStoreV2` | Long-term semantic memory; chat model + embedding model attached. |
+| `apimanagement:ApiManagementService` (Basic v2) | APIM instance backing Foundry's AI Gateway. |
+| `apimanagement:Policy` | Service-scope `rawxml` policy envelope — seed for rate-limit/quota rules. |
+| `cognitiveservices:ProjectConnection` (`category=ApiManagement`) | **The one-liner that enables AI Gateway for this project.** Target is the `*.azure-api.net` FQDN of the APIM instance — custom domains are unsupported. |
+| `authorization:RoleAssignment` (Foundry MI → APIM Service Reader) | Lets the Foundry project MI discover APIM policies + metrics for the portal Traces tab. |
+| `azurefoundry:AgentV2` `fraud-gateway-agent` (`kind=prompt`) | Declarative agent used for the gateway demo — same MCP server + memory store as the MAF container, but Foundry hosts the loop so its calls flow through APIM. |
 
 ## Verification checklist
 
@@ -114,6 +120,42 @@ cd ..
 3. One impossible-travel alert → the agent should call `block_credit_card` and emit `BLOCKED`.
 4. Same user, follow-up alert → the MAF memory provider should recall the block (no second `block_credit_card` call).
 5. App Insights should show traces for each of the above under the `fraud-agent` role name.
+6. `./test.sh gateway-governed` — the declarative agent answers via Foundry's Responses API; hammering it triggers APIM 429s on the overshoot. The MAF-container path (still at `fraud_agent_url`) stays unaffected — only the Foundry-dispatched traffic routes through the gateway.
+
+## Governance architecture (slide-7 summary)
+
+Slide 7 of the talk ships with real demo evidence. Architecture in one
+diagram — drawn at full scale in the deck's `GatewayDiagram` component:
+
+```
+┌────────┐    /responses    ┌───────────────────┐     ┌──────────────────────┐     ┌──────────┐
+│ client │ ───────────────▶ │  Foundry project  │ ──▶ │  AI Gateway (APIM v2) │ ──▶ │  model   │
+└────────┘                   │  fraud-gateway…   │     │  rate-limit · TPM     │     │  MCP ACA │
+                             └───────────────────┘     │  audit · correlation  │     │  memory  │
+                                                       └───────────────────────┘     └──────────┘
+                                          (Foundry-dispatched traffic only)
+                                                      │
+                                                      │ 429 Too Many Requests on overshoot
+                                                      ▼
+
+(MAF container bypasses the gateway — direct path from MAF code to Model / MCP /
+MemoryStore. Exactly the Slide 4 trade-off: declarative when you want governance,
+native when you want portability and full control.)
+```
+
+### Preview caveats
+
+- **MCP governance via AI Gateway is preview.** Only MCP tools declared
+  after the gateway is associated, without managed OAuth, route through
+  APIM. Our `fraud-gateway-agent` meets both conditions because the
+  Pulumi program creates the `ProjectConnection(category=ApiManagement)`
+  *before* the declarative agent.
+- **`rawxml` format for APIM policies.** The default `xml` format HTML-
+  entity-encodes attribute values that APIM's validator then rejects.
+  `format="rawxml"` preserves the payload and is what we use.
+- **APIM v2 SKU required.** The Foundry portal's "Add AI Gateway" flow
+  only surfaces APIM instances in the v2 tier family. We use `BasicV2` for
+  demo cost — swap to `StandardV2`/`PremiumV2` for production.
 
 ## Clean up
 

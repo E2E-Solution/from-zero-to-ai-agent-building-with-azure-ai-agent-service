@@ -1,0 +1,136 @@
+/*
+ * Foundry talk theme — hybrid dark-navy base with Azure cobalt + teal
+ * accents. Vermillion + gold retained from the Bedrock deck so a viewer
+ * of both talks feels the visual kinship.
+ */
+:root {
+  --foundry-bg: #0B1220;
+  --foundry-ink: #E6EDF3;
+  --foundry-dim: #8B949E;
+  --foundry-azure: #2EA9FF;
+  --foundry-teal: #5EEAD4;
+  --foundry-vermillion: #FF5A4E;
+  --foundry-gold: #FFD166;
+  --foundry-purple: #C084FC;
+  --foundry-card: #131A2B;
+  --foundry-line: #2A3246;
+
+  --slidev-theme-primary: var(--foundry-azure);
+  --slidev-theme-secondary: var(--foundry-teal);
+  --slidev-theme-accents-teal: var(--foundry-teal);
+  --slidev-theme-accents-red: var(--foundry-vermillion);
+  --slidev-theme-accents-yellow: var(--foundry-gold);
+  --slidev-theme-accents-purple: var(--foundry-purple);
+}
+
+html, body, #app {
+  background: var(--foundry-bg);
+  color: var(--foundry-ink);
+  font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: 'ss01', 'cv11';
+  letter-spacing: -0.005em;
+}
+
+.slidev-layout {
+  background: var(--foundry-bg);
+  color: var(--foundry-ink);
+  padding: 48px 64px;
+}
+
+.slidev-layout h1 {
+  color: var(--foundry-ink);
+  font-weight: 700;
+  font-size: 2.4rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+}
+
+.slidev-layout h2 {
+  color: var(--foundry-azure);
+  font-weight: 600;
+  font-size: 1.2rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  margin: 0 0 24px;
+}
+
+.slidev-layout h3 {
+  color: var(--foundry-ink);
+  font-weight: 600;
+  font-size: 1.4rem;
+  margin: 0 0 8px;
+}
+
+.slidev-layout p, .slidev-layout li {
+  color: var(--foundry-ink);
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.slidev-layout code {
+  font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.95em;
+}
+
+.slidev-layout pre,
+.slidev-layout .shiki {
+  background: var(--foundry-card) !important;
+  border: 1px solid var(--foundry-line);
+  border-radius: 12px;
+  padding: 20px 24px;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.foundry-card {
+  background: var(--foundry-card);
+  border: 1.5px solid var(--foundry-line);
+  border-radius: 16px;
+  padding: 24px;
+}
+
+.foundry-card--azure  { border-color: color-mix(in srgb, var(--foundry-azure) 60%, var(--foundry-line)); }
+.foundry-card--teal   { border-color: color-mix(in srgb, var(--foundry-teal) 60%, var(--foundry-line)); }
+.foundry-card--red    { border-color: color-mix(in srgb, var(--foundry-vermillion) 60%, var(--foundry-line)); }
+.foundry-card--gold   { border-color: color-mix(in srgb, var(--foundry-gold) 60%, var(--foundry-line)); }
+.foundry-card--purple { border-color: color-mix(in srgb, var(--foundry-purple) 60%, var(--foundry-line)); }
+
+.foundry-caption {
+  color: var(--foundry-dim);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.foundry-pillar {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.foundry-pillar__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-top: 12px;
+  background: var(--foundry-azure);
+}
+
+.foundry-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.foundry-footer {
+  position: absolute;
+  bottom: 24px;
+  left: 64px;
+  right: 64px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--foundry-dim);
+  font-size: 0.85rem;
+  letter-spacing: 0.05em;
+}

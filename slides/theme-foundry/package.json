@@ -1,0 +1,17 @@
+{
+  "name": "slidev-theme-foundry",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local theme for the Foundry talk — hybrid dark-navy + Azure-accent palette.",
+  "main": "index.js",
+  "slidev": {
+    "defaults": {
+      "aspectRatio": "16/9",
+      "canvasWidth": 1920,
+      "fonts": {
+        "sans": "Inter",
+        "mono": "JetBrains Mono"
+      }
+    }
+  }
+}

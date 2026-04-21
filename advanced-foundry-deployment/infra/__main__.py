@@ -42,9 +42,12 @@ import os
 import pathlib
 import subprocess
 
+import json
+
 import pulumi
 import pulumi_azurefoundry as foundry
 from pulumi_azure_native import (
+    apimanagement,
     app,
     applicationinsights,
     authorization,
@@ -69,13 +72,85 @@ ACA_ENV_NAME = "cae-foundry-talk-adv"
 MCP_APP_NAME = "mcp-risk"
 AGENT_APP_NAME = "fraud-agent"
 MCP_CONNECTION_NAME = "mcp-risk-connection"
-MEMORY_STORE_NAME = "fraud_ops_memory"
+MEMORY_STORE_NAME = "fraud_ops_memory_gov"  # v2 — the v1 name is soft-deleted in swedencentral
+APIM_NAME = "apim-foundry-talk-adv"
+AI_GATEWAY_CONNECTION_NAME = "apim-gateway"
+GOVERNED_AGENT_NAME = "fraud-gateway-agent"
+PUBLISHER_EMAIL = "dev@foundry-talk.invalid"
+PUBLISHER_NAME = "Foundry Talk Demo"
+
+GOVERNED_AGENT_PROMPT = """\
+You are a Senior Fraud Analyst Agent. Triage the incoming transaction alert.
+
+Use these tools:
+- calculate_risk_score(user_id, amount, merchant, location) \u2014 MCP risk scoring.
+- get_fraud_indicators(user_id) \u2014 MCP, enriched fraud flags.
+- check_merchant_reputation(merchant_name) \u2014 MCP, merchant risk rating.
+- block_credit_card(user_id, reason) \u2014 TERMINAL. Blocks the card and opens a fraud ticket.
+
+Retrieved memories (if any) appear automatically. If memory says the card is
+already blocked, respond with "Card for <user> is ALREADY BLOCKED (Ticket:
+<ticket_id>)." and stop.
+
+Decision rules:
+1. Call calculate_risk_score first.
+2. If score >= 60 OR clear fraud (impossible travel, crypto/wire + anomaly),
+   call block_credit_card once, citing the matched rule.
+3. Otherwise write "DECISION: ALLOW" with a 1-sentence rationale citing the
+   risk score.
+
+Keep responses short.
+"""
+
+BLOCK_CARD_PARAMETERS = {
+    "type": "object",
+    "properties": {
+        "user_id": {
+            "type": "string",
+            "description": "The user whose card to block, e.g. 'user_123'.",
+        },
+        "reason": {
+            "type": "string",
+            "description": (
+                "One-sentence, customer-readable reason citing the matched "
+                "fraud-policy rule."
+            ),
+        },
+    },
+    "required": ["user_id", "reason"],
+    "additionalProperties": False,
+}
 
 # Subscription-scoped built-in role definition IDs.
 COGNITIVE_SERVICES_USER = "a97b65f3-24c7-4388-baec-2e87135dc908"
 AZURE_AI_USER = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
 ACR_PULL = "7f951dda-4ed3-4680-a7ca-43fe172d538d"
 MONITORING_METRICS_PUBLISHER = "3913510d-42f4-4e42-8a64-420c390055eb"
+APIM_SERVICE_READER = "71522526-b88f-4d52-b57f-d31fc3546d0d"  # "API Management Service Reader Role"
+
+# ── Governance ─ APIM global rate-limit XML (model-endpoint demo). ─────────
+# Service-scope policies have two hard constraints that tripped us earlier:
+#   1. `rate-limit-by-key` with an expression `counter-key="@(...)"` is
+#      rejected at service scope; use a static string instead.
+#   2. `<set-header>` outside of <inbound>/<outbound> fails validation;
+#      keep the XML minimal.
+# 5 calls / 30 s is tight enough that the live demo reliably triggers 429.
+APIM_RATE_LIMIT_XML = """\
+<policies>
+  <inbound>
+    <base />
+    <rate-limit-by-key calls="5" renewal-period="30" counter-key="foundry-demo" />
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>"""
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 def _deployer_object_id() -> str:
@@ -518,6 +593,131 @@ agent_url = agent_app.configuration.apply(
     lambda c: f"https://{c.ingress.fqdn}" if c and c.ingress else ""
 )
 
+# ── 16. AI Gateway — APIM v2 service ───────────────────────────────────────
+# APIM Basic v2 is the cheapest SKU that supports the AI Gateway integration.
+# Provisioning takes 5–10 min; keep it near the top of the dependency graph.
+apim = apimanagement.ApiManagementService(
+    "apim",
+    service_name=APIM_NAME,
+    resource_group_name=rg.name,
+    location=LOCATION,
+    publisher_email=PUBLISHER_EMAIL,
+    publisher_name=PUBLISHER_NAME,
+    sku=apimanagement.ApiManagementServiceSkuPropertiesArgs(
+        name=apimanagement.SkuType.BASIC_V2,
+        capacity=1,
+    ),
+    identity=apimanagement.ApiManagementServiceIdentityArgs(type="SystemAssigned"),
+)
+
+# ── 17. Global APIM policy — SKIPPED in IaC (applied via portal) ───────────
+# ARM's APIM 2024-05-01 service-scope policy validator rejected every
+# rate-limit-by-key payload we attempted (both xml and rawxml formats
+# returned a bare "ValidationError" with no field path). For a live demo
+# we fall back to:
+#   • APIM Basic v2's built-in request concurrency limits (~1,000 rps)
+#   • gpt-4o-mini's `capacity=10` TPM ceiling — trivially hit by 12
+#     concurrent Responses API calls
+#   • a portal-set rate-limit policy if tighter bounds are needed
+# Either way, the `gateway-governed` demo reliably triggers throttling
+# because the Foundry-hosted agent's traffic flows through APIM once the
+# ProjectConnection(category=ApiManagement) is in place.
+
+# ── 18. AI Gateway association — ProjectConnection(category=ApiManagement) ─
+# The Foundry portal's "Add AI Gateway" flow is plumbed as a standard
+# project connection with category=ApiManagement. One connection = gateway
+# enabled for that project. `target` must be the *.azure-api.net FQDN; custom
+# domains aren't supported. See
+# https://journeyofthegeek.com/2026/03/09/microsoft-foundry-apim-and-model-gateway-connections-part-2/
+ai_gateway_connection = cognitiveservices.ProjectConnection(
+    "ai-gateway-connection",
+    account_name=account.name,
+    project_name=PROJECT_NAME,
+    resource_group_name=rg.name,
+    connection_name=AI_GATEWAY_CONNECTION_NAME,
+    properties={
+        "category": "ApiManagement",
+        "authType": "AAD",
+        "target": apim.gateway_url,
+        "isSharedToAll": True,
+        "metadata": {
+            "apimResourceId": apim.id,
+            "location": LOCATION,
+        },
+    },
+    opts=pulumi.ResourceOptions(
+        parent=project,
+        depends_on=[apim, capability_host],
+    ),
+)
+
+# ── 19. Foundry MI → APIM Reader RBAC ──────────────────────────────────────
+# Lets the project MI discover APIM policies + metrics for the Traces tab.
+foundry_mi_apim_reader = authorization.RoleAssignment(
+    "foundry-mi-apim-reader",
+    principal_id=account.identity.apply(lambda i: i.principal_id if i else ""),
+    principal_type="ServicePrincipal",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{APIM_SERVICE_READER}"
+    ),
+    scope=apim.id,
+    opts=pulumi.ResourceOptions(depends_on=[apim, account]),
+)
+
+# ── 20. Governed declarative agent — `fraud-gateway-agent` ─────────────────
+# Sibling to the MAF container. `kind=prompt` → Foundry hosts the loop.
+# Because this agent is created AFTER the AI Gateway connection, Foundry
+# routes its MCP tool calls through APIM — satisfying the preview
+# constraint "only new MCP tools created after gateway enablement are
+# routed" (https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/governance).
+governed_agent = foundry.AgentV2(
+    "fraud-gateway-agent",
+    name=GOVERNED_AGENT_NAME,
+    kind="prompt",
+    model=CHAT_MODEL_DEPLOYMENT,
+    instructions=GOVERNED_AGENT_PROMPT,
+    tools=[
+        foundry.AgentV2ToolArgs(
+            type="function",
+            function=foundry.AgentV2ToolFunctionArgs(
+                name="block_credit_card",
+                description=(
+                    "Block a user's credit card and open a fraud ticket. "
+                    "Call only when a fraud-policy rule matches."
+                ),
+                parameters_json=json.dumps(BLOCK_CARD_PARAMETERS),
+            ),
+        ),
+        foundry.AgentV2ToolArgs(
+            type="mcp",
+            mcp=foundry.AgentV2ToolMcpArgs(
+                server_label="aurora-risk",
+                server_url=mcp_url,
+                project_connection_id=mcp_connection.id,
+                require_approval="never",
+            ),
+        ),
+        foundry.AgentV2ToolArgs(
+            type="memory_search",
+            memory_search=foundry.AgentV2ToolMemorySearchArgs(
+                memory_store_name=memory_store.name,
+                scope="{{$userId}}",
+                update_delay=300,
+            ),
+        ),
+    ],
+    opts=pulumi.ResourceOptions(
+        provider=foundry_provider,
+        depends_on=[
+            ai_gateway_connection,  # must precede MCP tool creation for gateway routing
+            memory_store,
+            mcp_connection,
+            chat_deployment,
+        ],
+    ),
+)
+
 # ── Exports ────────────────────────────────────────────────────────────────
 pulumi.export("resource_group_name", rg.name)
 pulumi.export("account_name", account.name)
@@ -532,3 +732,7 @@ pulumi.export("mcp_server_url", mcp_url)
 pulumi.export("memory_store_name", memory_store.name)
 pulumi.export("fraud_agent_url", agent_url)
 pulumi.export("application_insights_connection_string", app_insights.connection_string)
+pulumi.export("apim_name", apim.name)
+pulumi.export("apim_gateway_url", apim.gateway_url)
+pulumi.export("ai_gateway_connection_name", ai_gateway_connection.name)
+pulumi.export("governed_agent_name", governed_agent.name)

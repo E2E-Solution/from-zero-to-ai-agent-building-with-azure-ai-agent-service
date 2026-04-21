@@ -64,8 +64,11 @@ memory, and observability stay on Foundry.
   the agent reaches them via `MCPStreamableHTTPTool` + an AAD-authenticated
   `ProjectConnection`
 - **Observability:** Application Insights + OpenTelemetry auto-instrumentation
+- **AI Gateway governance:** APIM v2 sits in front of Foundry models and MCP
+  tools; a second declarative agent (`fraud-gateway-agent`) lives alongside
+  the MAF container so the `gateway-governed` demo can trigger APIM 429s live.
 
-**Where:** [`advanced-foundry-deployment/`](./advanced-foundry-deployment/)
+**Where:** [`advanced-foundry-deployment/`](./advanced-foundry-deployment/) · slides in [`slides/`](./slides/)
 
 ## AWS ↔ Azure quick map
 
@@ -78,7 +81,7 @@ For the audience comparing this with the
 | Bedrock AgentCore Runtime | **Azure Container Apps + MAF** | Stage 3 |
 | Bedrock Guardrails | **Azure AI Content Safety** | Stage 2 |
 | AgentCore Memory | **Foundry `MemoryStoreV2` + `FoundryMemoryProvider`** | Stage 3 |
-| AgentCore Gateway | **FastMCP container + `ProjectConnection` (AAD)** | Stage 3 |
+| AgentCore Gateway | **FastMCP container + `ProjectConnection` + AI Gateway (APIM v2)** | Stage 3 |
 | CloudWatch + X-Ray | **Application Insights + OpenTelemetry** | Stage 3 |
 | ECR + image build | **ACR + `az acr build`** | Stage 3 |
 | Cognito (Gateway auth) | **Entra ID + Managed Identity** | Stage 3 |
