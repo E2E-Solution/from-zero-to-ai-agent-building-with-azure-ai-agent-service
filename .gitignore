@@ -49,4 +49,14 @@ keys/
 
 # Claude Code harness state
 .claude/
+.mcp.json
 slides/**
+
+# Internal working notes — not for the repo
+cleanup.md
+
+# Red-team scan + evaluation artefacts (each scan dir also has its own .gitignore)
+.scan_*/
+**/eval_output/
+**/redteam_output/
+**/redteam_results.json/

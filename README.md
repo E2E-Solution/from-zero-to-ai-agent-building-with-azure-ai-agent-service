@@ -22,53 +22,89 @@ memory, distributed tool access via MCP, and full observability.
 
 ## The Three Stages
 
-### Stage 1 — Local prototype
+### Stage 1 — Local prototype (hosted-agent local validation)
 
-Get the idea working quickly. No agent infrastructure — just Python code, the
-Microsoft Agent Framework SDK, and an LLM hosted in Azure AI Foundry.
+Get the idea working quickly. No Azure infrastructure — Python code, the
+Microsoft Agent Framework SDK, an LLM running on **Foundry Local** on your
+laptop, and the **Foundry hosted-agent protocol library**
+(`agent-framework-foundry-hosting`) wrapped around the MAF agent. The server
+exposes `POST /responses` + `GET /readiness` on port `8088` — the exact
+contract Foundry's hosted runtime expects in production. This is the
+[recommended local-validation step](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent#package-and-test-your-agent-locally)
+before containerising the agent for Stage 3.
 
 **Where:** [`local-prototype/`](./local-prototype/)
 
-### Stage 2 — Declarative prompt agent on Foundry
+### Stage 2 — Single hosted MAF agent on Foundry, with content-safety guardrails
 
-Deploy the same agent to Foundry as a **declarative prompt agent**: model,
-instructions, and tools defined entirely in Pulumi via the bridged
+Take Stage 1's MAF agent — same `agent.py`, same `tools.py`, same
+`ResponsesHostServer` entry point — package it as a container image, push to
+ACR, and deploy as a Foundry **`AgentV2 kind=hosted`** via the bridged
 [`dirien/azurefoundry`](https://registry.terraform.io/providers/dirien/azurefoundry/latest)
-Terraform provider. Foundry hosts the orchestration loop — no container, no
-runtime SDK at request time.
+Terraform provider. Foundry provisions the runtime sandbox, mints a per-agent
+Entra identity, and pins an **Azure AI Content Safety RAI policy** to the
+model deployment (the Foundry equivalent of Bedrock Guardrails).
 
 **What it adds:**
 
-- Pulumi-managed Foundry account, project, and `gpt-4o-mini` deployment
-- Vector store of fraud-policy markdown docs, surfaced via the `file_search` tool
-- Azure AI Content Safety policies enforcing fraud-only scope (the Foundry
-  equivalent of Bedrock Guardrails)
-- Responses-API client for invoking the deployed agent
+- Pulumi-managed Foundry account, `fraud-detection` project, `gpt-4o-mini`
+  deployment, ACR Basic, `pulumi-docker-build` image
+- `AgentV2 kind=hosted` exposing a per-agent Responses endpoint
+- `fraud-only` RAI policy with HIGH content filters + Jailbreak / Indirect-
+  Attack / Protected-Material blocks bound to the model deployment
+- Foundry-minted Entra agent identity with the runtime RBAC pre-wired
+- Container source byte-for-byte identical to Stage 1; `agent.py` switches
+  between Foundry Local and `FoundryChatClient` based on the platform-injected
+  `FOUNDRY_PROJECT_ENDPOINT` env var
 
 **Where:** [`basic-foundry-deployment/`](./basic-foundry-deployment/)
 
-### Stage 3 — Code-first MAF agent in a container, using Foundry primitives
+### Stage 3 — Hosted-agent fleet on Foundry, with Foundry IQ + AI Gateway + Observability
 
-Re-build the same agent in code with **Microsoft Agent Framework**, containerize
-it, and run it as an Azure Container App that drives Foundry's Memory Store and
-a hosted MCP risk server directly. Stage 2 leans on Foundry's declarative
-runtime; Stage 3 gives the code back — orchestration lives in MAF, while model,
-memory, and observability stay on Foundry.
+Three hosted MAF agents (`fraud-triage` / `investigator-agent` / `fraud-action`)
+running on Foundry's managed sandbox, all sharing one MCP risk server. Stage 2
+leaned on a single declarative agent; Stage 3 grows that into a real production
+shape: typed memory, retrieval-grounded knowledge, governance, and the full
+observability story.
 
 **What it adds:**
 
-- **Short-term memory:** MAF keeps conversational context within a scope
-- **Long-term memory:** `FoundryMemoryProvider` extracts and recalls user-level
-  facts across sessions (Foundry `MemoryStoreV2`)
-- **MCP gateway:** three risk-scoring tools served by a FastMCP container;
-  the agent reaches them via `MCPStreamableHTTPTool` + an AAD-authenticated
-  `ProjectConnection`
-- **Observability:** Application Insights + OpenTelemetry auto-instrumentation
-- **AI Gateway governance:** APIM v2 sits in front of Foundry models and MCP
-  tools; a second declarative agent (`fraud-gateway-agent`) lives alongside
-  the MAF container so the `gateway-governed` demo can trigger APIM 429s live.
+- **Hosted-agent fleet** — 3 `kind=hosted` MAF containers built and pushed via
+  `pulumi-docker-build`, each Foundry-orchestrated with auto-minted Entra
+  identities. Plus the Stage 2 declarative `fraud-gateway-agent` preserved
+  for the governance demo.
+- **Custom MCP server** — FastMCP container app exposing `calculate_risk_score`,
+  `get_fraud_indicators`, `check_merchant_reputation`, `block_credit_card`.
+- **Long-term memory** — `azurefoundry:MemoryStoreV2` referenced by the
+  governed agent's `memory_search` tool, with cross-session recall keyed on
+  user ID.
+- **Toolbox** — `azurefoundry:ToolboxV2` (v0.7.0) bundles the MCP server
+  behind one consumer endpoint that multiple agents can attach without
+  duplicating connection wiring.
+- **Foundry IQ knowledge base** — Azure AI Search service + Storage Account +
+  fraud-policy markdown corpus uploaded to a blob container + agentic-retrieval
+  `KnowledgeSource` (azureBlob) + `KnowledgeBase` exposed via MCP. Wired into
+  the governed agent through the typed `knowledge_base` tool variant. Surfaces
+  in the portal under Knowledge → Knowledge bases / Indexes (the latter
+  populated by `azurefoundry:ProjectIndex`).
+- **AI Gateway governance** — APIM v2 in front of Foundry models. The
+  declarative `fraud-gateway-agent` routes through APIM so the `gateway`
+  demo mode can trigger live 429s on overshoot.
+- **Observability**:
+  - Application Insights + OpenTelemetry auto-instrumentation, project-
+    connected so traces show in the Foundry portal Operate dashboard.
+  - **Cloud-mode quality eval** (`./test.sh eval`) — `IntentResolution`,
+    `TaskAdherence`, `Groundedness`, `Relevance` evaluators run against a
+    labelled JSONL via `openai_client.evals.create()` + `azure_ai_target_completions`.
+    Renders in Foundry portal Build → Evaluations.
+  - **Cloud-mode AI red team** (`./test.sh redteam`) — PyRIT-driven
+    adversarial scan against `AzureAIAgentTarget` with a
+    `RiskCategory.PROHIBITED_ACTIONS` taxonomy. Renders in Build →
+    Evaluations → Red team. ~200 attacks per run, ASR per cell.
 
-**Where:** [`advanced-foundry-deployment/`](./advanced-foundry-deployment/) · slides in [`slides/`](./slides/)
+**Where:** [`advanced-foundry-deployment/`](./advanced-foundry-deployment/)
+· talk script in [`advanced-foundry-deployment/story.md`](./advanced-foundry-deployment/story.md)
+· slides in [`slides/`](./slides/)
 
 ## AWS ↔ Azure quick map
 
@@ -78,13 +114,16 @@ For the audience comparing this with the
 | AWS | Azure | Used in |
 |---|---|---|
 | Strands SDK | **Microsoft Agent Framework** (`agent-framework`) | Stage 1 + 3 |
-| Bedrock AgentCore Runtime | **Azure Container Apps + MAF** | Stage 3 |
+| Bedrock AgentCore Runtime | **Foundry hosted agents** (`AgentV2 kind=hosted`) | Stage 3 |
 | Bedrock Guardrails | **Azure AI Content Safety** | Stage 2 |
-| AgentCore Memory | **Foundry `MemoryStoreV2` + `FoundryMemoryProvider`** | Stage 3 |
-| AgentCore Gateway | **FastMCP container + `ProjectConnection` + AI Gateway (APIM v2)** | Stage 3 |
+| AgentCore Memory | **Foundry `MemoryStoreV2`** | Stage 3 |
+| AgentCore Gateway | **FastMCP container + `ToolboxV2` + `ProjectConnection` + AI Gateway (APIM v2)** | Stage 3 |
+| Bedrock Knowledge Bases | **Foundry IQ — Azure AI Search + `KnowledgeSource` + `KnowledgeBase` + `ProjectIndex`** | Stage 3 |
 | CloudWatch + X-Ray | **Application Insights + OpenTelemetry** | Stage 3 |
-| ECR + image build | **ACR + `az acr build`** | Stage 3 |
+| ECR + image build | **ACR + `pulumi-docker-build`** | Stage 3 |
 | Cognito (Gateway auth) | **Entra ID + Managed Identity** | Stage 3 |
+| Bedrock evaluations | **Foundry built-in evaluators** (`builtin.task_adherence` / `intent_resolution` / `groundedness` / `relevance`) | Stage 3 |
+| Bedrock guardrails red team | **Foundry AI Red Teaming Agent** (PyRIT-backed, cloud-mode via `AzureAIAgentTarget`) | Stage 3 |
 | Strands `BedrockModel` direct call | **MAF `FoundryChatClient`** | Stage 1 + 3 |
 
 ## Prerequisites

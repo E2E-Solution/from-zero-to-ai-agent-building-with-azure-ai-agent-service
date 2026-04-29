@@ -325,7 +325,7 @@ def get_plugin_download_url():
 	return None
 
 def get_version():
-    return "0.4.0"
+    return "0.8.4"
 
 _package_lock = asyncio.Lock()
 _package_ref = ...
@@ -339,7 +339,7 @@ async def get_package():
 					parameterization = resource_pb2.Parameterization(
 						name="azurefoundry",
 						version=get_version(),
-						value=base64.b64decode("eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkudGVycmFmb3JtLmlvL2Rpcmllbi9henVyZWZvdW5kcnkiLCJ2ZXJzaW9uIjoiMC40LjAifX0="),
+						value=base64.b64decode("eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkudGVycmFmb3JtLmlvL2Rpcmllbi9henVyZWZvdW5kcnkiLCJ2ZXJzaW9uIjoiMC44LjQifX0="),
 					)
 					registerPackageResponse = monitor.RegisterPackage(
 						resource_pb2.RegisterPackageRequest(

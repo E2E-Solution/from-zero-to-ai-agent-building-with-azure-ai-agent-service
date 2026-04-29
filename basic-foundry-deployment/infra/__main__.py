@@ -1,199 +1,162 @@
-"""Stage 2 — declarative Foundry `prompt` agents for fraud operations.
+"""Stage 2 — single hosted MAF agent on Foundry, with content-safety guardrails.
 
-The same fraud analyst from Stage 1, this time hosted by Azure AI Foundry —
-and split into two specialised agents that share one vector store and one
-model deployment:
+Mirrors the AWS Bedrock companion talk's Stage 2 ("AgentCore Runtime + Bedrock
+Guardrails") on Azure: one containerised agent, governed by one extra Foundry
+feature (Azure AI Content Safety RAI policy on the model deployment).
 
-  • `fraud-detection-agent` — triages alerts, can call block_credit_card
-  • `fraud-review-agent`    — second-opinions a block, can call escalate_to_supervisor
+The agent code lives in ``../fraud-detection-agent/`` and is the same
+``agent.py`` / ``tools.py`` / ``main.py`` Stage 1 validates locally — vendored
+into this directory so the Docker build context stays self-contained. The
+agent autodetects ``FOUNDRY_PROJECT_ENDPOINT`` (platform-injected at runtime)
+and switches its chat client from ``OpenAIChatCompletionClient`` (Foundry
+Local on a laptop) to ``FoundryChatClient`` (cloud).
 
-Both are wrapped by a single `AgentApplication` (control plane), which is
-Foundry's equivalent of a Kubernetes Service: one branded product
-("Fraud Operations") with a stable base_url, an authorization policy and a
-traffic-routing policy in front of the individual agents.
-
-Resources created (in dependency order):
+Resource graph (dependency order):
 
   1. Resource group
-  2. Foundry cognitive-services account (kind=AIServices, allowProjectManagement=true)
-  3. RAI policy with HIGH filters + prompt-attack blocks (Bedrock-Guardrails parity)
-  4. gpt-4o-mini deployment
-  5. Foundry project (system-assigned MI)
-  6. RBAC: deployer SP gets Cognitive Services User + Azure AI User on the account
-  7. Foundry files (one per fraud-policy markdown), bridged provider
-  8. Vector store over those files, bridged provider
-  9. fraud-detection-agent (AgentV2, kind=prompt) + its function tool
-  10. fraud-review-agent   (AgentV2, kind=prompt) + its function tool
-  11. AgentApplication "fraud-ops-app" consolidating both agents
+  2. Azure Container Registry (Basic, admin enabled for demo simplicity)
+  3. Image build via ``pulumi-docker-build`` — ``fraud-detection-agent:<hash>``
+  4. Foundry account (kind=AIServices, system-assigned MI)
+  5. RAI policy with HIGH content filters + prompt-attack blocks
+     (Bedrock-Guardrails parity — the "extra Foundry feature")
+  6. ``gpt-4o-mini`` deployment, with the RAI policy attached
+  7. Foundry project (system-assigned MI)
+  8. ``AccountCapabilityHost(kind=Agents)`` — unlocks hosted agents
+  9. Deployer RBAC (Cognitive Services User + Azure AI User + Azure AI Project Manager)
+ 10. Foundry MI → AcrPull on the registry (so the platform can pull the image)
+ 11. ProjectConnection → ACR (so Foundry's hosted runtime sees the registry)
+ 12. AgentV2 (kind=hosted) ``fraud-detection-agent`` — the deployed container
+ 13. Hosted-agent runtime RBAC (Azure AI User on the auto-created agent identity)
 
-See ``../README.md`` §Control plane vs data plane for how the
-AgentApplication (ARM) relates to the AgentV2s (Foundry data plane).
+See ``../README.md`` for the talk script.
 """
 
 from __future__ import annotations
 
-import json
+import hashlib
 import os
 import pathlib
 import subprocess
 
 import pulumi
 import pulumi_azurefoundry as foundry
-from pulumi_azure_native import authorization, cognitiveservices, resources
+import pulumi_docker_build as docker_build
+from pulumi_azure_native import (
+    authorization,
+    cognitiveservices,
+    containerregistry,
+    resources,
+)
 
+# ── Constants ──────────────────────────────────────────────────────────────
 LOCATION = "swedencentral"
-ACCOUNT_NAME = "foundry-talk-dev"
+RG_NAME = "rg-foundry-talk-basic-dev"
+ACR_NAME = "foundrytalkbasicswe"  # 5–50 alphanum, globally unique
+ACCOUNT_NAME = "foundry-talk-basic-dev-2"
 PROJECT_NAME = "fraud-detection"
-MODEL_DEPLOYMENT_NAME = "gpt-4o-mini"
-DETECTION_AGENT_NAME = "fraud-detection-agent"
-REVIEW_AGENT_NAME = "fraud-review-agent"
-AGENT_APPLICATION_NAME = "fraud-ops-app"
+CHAT_MODEL_DEPLOYMENT = "gpt-4o-mini"
+CAPABILITY_HOST_NAME = "agents"
 RAI_POLICY_NAME = "fraud-only"
+ACR_CONNECTION_NAME = "acr-connection"
+AGENT_NAME = "fraud-detection-agent"
 
 # Subscription-scoped built-in role definition IDs.
-# `Cognitive Services User` — required to call the Foundry data plane.
-# `Azure AI User` — required to invoke agents under a Foundry project.
-COGNITIVE_SERVICES_USER_ROLE_ID = "a97b65f3-24c7-4388-baec-2e87135dc908"
-AZURE_AI_USER_ROLE_ID = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
-
-DETECTION_PROMPT = """\
-You are a Senior Fraud Analyst Agent. You take ACTION on transaction alerts.
-You do not just analyze — you must decide.
-
-For every transaction alert you receive, follow this procedure:
-
-STEP 1 — consult the fraud-policy knowledge base. Use the file_search tool to
-look up the policies that apply to this alert (impossible travel, high-risk
-merchant, escalation rules, customer protection). Cite the matched policies
-in your reasoning.
-
-STEP 2 — decide. If ANY of these hold:
-  • impossible travel (user cannot physically reach the new location in time)
-  • Tier-1 high-risk merchant (electronics, gift cards, wire transfer, crypto)
-    combined with any other signal
-  • amount anomaly above $1,500 outside the user's home country
-  • card-testing cascade followed by a high-value attempt
-then you MUST call block_credit_card(user_id, reason). The reason must cite
-the matched policy rule in one short sentence, phrased so it can be read
-verbatim to the customer.
-
-STEP 3 — write a 2-sentence summary of what you did and why.
-
-Do NOT end with analysis only. You must either call block_credit_card OR
-write the exact literal text "DECISION: ALLOW" if the transaction is
-legitimate.
-"""
-
-REVIEW_PROMPT = """\
-You are a Fraud Review Agent. A card block has already been executed; your
-job is to review the case and produce exactly ONE of two outcomes:
-
-  A) Escalate — call escalate_to_supervisor(ticket_id, summary) and then
-     write a short investigator case note. Do NOT also write
-     "DECISION: KEEP BLOCK".
-  B) Keep — write the exact literal text "DECISION: KEEP BLOCK" on its own
-     line, followed by a short investigator case note. Do NOT also call
-     escalate_to_supervisor.
-
-Mixing A and B is a failure. Omitting both is a failure.
-
-Review procedure:
-
-STEP 1 — extract the ticket_id from the request (e.g. the line "Ticket ID:
-TICKET-999" yields ticket_id="TICKET-999"). You MUST pass this exact value
-to escalate_to_supervisor if you escalate.
-
-STEP 2 — consult the fraud-policy knowledge base with file_search, especially
-customer-protection-rules.md and escalation-policy.md.
-
-STEP 3 — escalate (option A) if ANY of these apply:
-  • the block reason relies only on a weak single signal
-  • a mitigating condition from customer-protection-rules.md plausibly
-    applies (pre-notified travel, known-merchant history, in-app
-    authorisation, VIP status)
-  • the original reason is vague or not customer-readable
-Otherwise keep the block (option B).
-
-STEP 4 — write the 3–5 sentence case note for the investigator's log.
-Complete sentences, no internal rule IDs.
-"""
-
-BLOCK_CARD_PARAMETERS = {
-    "type": "object",
-    "properties": {
-        "user_id": {
-            "type": "string",
-            "description": "The user whose card to block, e.g. 'user_123'.",
-        },
-        "reason": {
-            "type": "string",
-            "description": (
-                "One-sentence, customer-readable reason citing the matched "
-                "fraud-policy rule."
-            ),
-        },
-    },
-    "required": ["user_id", "reason"],
-    "additionalProperties": False,
-}
-
-ESCALATE_PARAMETERS = {
-    "type": "object",
-    "properties": {
-        "ticket_id": {
-            "type": "string",
-            "description": "The fraud ticket ID to escalate, e.g. 'TICKET-999'.",
-        },
-        "summary": {
-            "type": "string",
-            "description": (
-                "2–3 sentence case summary for the human supervisor, written "
-                "in plain language with the matched policy rule cited."
-            ),
-        },
-    },
-    "required": ["ticket_id", "summary"],
-    "additionalProperties": False,
-}
+COGNITIVE_SERVICES_USER = "a97b65f3-24c7-4388-baec-2e87135dc908"
+AZURE_AI_USER = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+AZURE_AI_PROJECT_MANAGER = "eadc314b-1a2d-4efa-be10-5d325db5065e"
+ACR_PULL = "7f951dda-4ed3-4680-a7ca-43fe172d538d"
 
 
 def _deployer_object_id() -> str:
-    """Look up the object ID of the SP running this Pulumi program.
-
-    ARM_CLIENT_ID is the application (client) ID; role assignments need the
-    service principal object ID. `azuread` would give us this natively but the
-    repo's convention (CLAUDE.md §Do NOT) forbids a third Pulumi provider, so
-    we shell out to `az` — which is already authenticated via ESC OIDC.
-    """
     client_id = os.environ.get("ARM_CLIENT_ID")
     if not client_id:
         raise RuntimeError(
-            "ARM_CLIENT_ID not set — ensure Pulumi.dev.yaml imports the "
-            "foundry-talk/dev ESC env which re-exports Azure OIDC."
+            "ARM_CLIENT_ID missing — ensure Pulumi.dev.yaml imports the "
+            "foundry-talk/dev ESC env (which re-exports Azure OIDC)."
         )
-    result = subprocess.run(
+    r = subprocess.run(
         ["az", "ad", "sp", "show", "--id", client_id, "--query", "id", "-o", "tsv"],
         check=True,
         capture_output=True,
         text=True,
     )
-    return result.stdout.strip()
+    return r.stdout.strip()
 
 
-# ── 1. Resource group ───────────────────────────────────────────────────────
+_HASH_EXCLUDES = (".venv", "__pycache__", "uv.lock")
 
-rg = resources.ResourceGroup(
-    "rg",
-    resource_group_name="rg-foundry-talk-dev",
+
+def _source_hash(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(path.rglob("*")):
+        if any(part in _HASH_EXCLUDES for part in p.parts):
+            continue
+        if p.is_file():
+            h.update(p.relative_to(path).as_posix().encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+_repo_root = pathlib.Path(__file__).resolve().parent.parent
+_agent_dir = _repo_root / "fraud-detection-agent"
+
+subscription_id = os.environ["ARM_SUBSCRIPTION_ID"]
+deployer_oid = _deployer_object_id()
+
+
+# ── 1. Resource group ──────────────────────────────────────────────────────
+rg = resources.ResourceGroup("rg", resource_group_name=RG_NAME, location=LOCATION)
+
+
+# ── 2. Azure Container Registry ────────────────────────────────────────────
+acr = containerregistry.Registry(
+    "acr",
+    registry_name=ACR_NAME,
+    resource_group_name=rg.name,
     location=LOCATION,
+    sku=containerregistry.SkuArgs(name=containerregistry.SkuName.BASIC),
+    admin_user_enabled=True,  # demo simplicity — `az acr login` not required
 )
 
-# ── 2. Foundry cognitive-services account ───────────────────────────────────
-# `kind=AIServices` + `allowProjectManagement=True` is what distinguishes a
-# Foundry account from a plain Cognitive Services resource. The custom
-# subdomain MUST match the account name for the Foundry data-plane URL to be
-# deterministic (see subdomain reservation gotcha in CLAUDE.md #2).
+acr_creds = pulumi.Output.all(rg=rg.name, name=acr.name).apply(
+    lambda a: containerregistry.list_registry_credentials_output(
+        resource_group_name=a["rg"], registry_name=a["name"]
+    )
+)
 
+
+# ── 3. Image build via pulumi-docker-build ─────────────────────────────────
+# Hash the agent source tree so the image tag bumps whenever code changes.
+_agent_hash = _source_hash(_agent_dir)
+_agent_image_uri = pulumi.Output.concat(
+    acr.login_server, "/", AGENT_NAME, ":", _agent_hash
+)
+
+agent_image = docker_build.Image(
+    "fraud-detection-agent",
+    context=docker_build.BuildContextArgs(location=str(_agent_dir)),
+    dockerfile=docker_build.DockerfileArgs(
+        location=str(_agent_dir / "Dockerfile")
+    ),
+    platforms=[docker_build.Platform.LINUX_AMD64],
+    push=True,
+    tags=[_agent_image_uri],
+    registries=[
+        docker_build.RegistryArgs(
+            address=acr.login_server,
+            username=acr_creds.username,
+            password=acr_creds.passwords[0].value,
+        )
+    ],
+)
+# Use the plain ``<registry>/<repo>:<tag>`` form; ``image.ref`` appends
+# ``@sha256:<digest>`` which Foundry's agent-create API rejects.
+agent_image_uri = pulumi.Output.all(_agent_image_uri, agent_image.ref).apply(
+    lambda args: args[0]
+)
+
+
+# ── 4. Foundry account ─────────────────────────────────────────────────────
 account = cognitiveservices.Account(
     "account",
     account_name=ACCOUNT_NAME,
@@ -209,13 +172,12 @@ account = cognitiveservices.Account(
     ),
 )
 
-# ── 3. RAI policy (Bedrock-Guardrails parity) ───────────────────────────────
-# Mirrors the AWS talk's HIGH-strength filters plus two custom topic blocks
-# that redirect off-topic prompts (entertainment, generic assistance) the same
-# way the Bedrock Guardrail does. See fraud-policies/escalation-policy.md for
-# the decision boundary — this RAI policy is the belt; the system prompt is
-# the braces.
 
+# ── 5. RAI policy — Bedrock-Guardrails parity ──────────────────────────────
+# HIGH-strength filters across the four built-in harm categories (prompt +
+# completion), plus prompt-attack and protected-material blocks. This is the
+# "extra Foundry feature" Stage 2 adds — same role Bedrock Guardrails plays
+# in the AWS companion talk.
 rai_policy = cognitiveservices.RaiPolicy(
     "rai-fraud-only",
     account_name=account.name,
@@ -268,13 +230,13 @@ rai_policy = cognitiveservices.RaiPolicy(
     opts=pulumi.ResourceOptions(parent=account),
 )
 
-# ── 4. gpt-4o-mini deployment ───────────────────────────────────────────────
 
-deployment = cognitiveservices.Deployment(
+# ── 6. gpt-4o-mini deployment, governed by the RAI policy ──────────────────
+chat_deployment = cognitiveservices.Deployment(
     "gpt-4o-mini",
     account_name=account.name,
     resource_group_name=rg.name,
-    deployment_name=MODEL_DEPLOYMENT_NAME,
+    deployment_name=CHAT_MODEL_DEPLOYMENT,
     sku=cognitiveservices.SkuArgs(name="GlobalStandard", capacity=10),
     properties=cognitiveservices.DeploymentPropertiesArgs(
         model=cognitiveservices.DeploymentModelArgs(
@@ -284,17 +246,11 @@ deployment = cognitiveservices.Deployment(
         ),
         rai_policy_name=rai_policy.name,
     ),
-    opts=pulumi.ResourceOptions(
-        parent=account,
-        # Serialize account-child writes. ARM emits 412 IfMatchPreconditionFailed
-        # when Project/RoleAssignment/RaiPolicy/Deployment creates race on the
-        # parent Account's ETag.
-        depends_on=[rai_policy],
-    ),
+    opts=pulumi.ResourceOptions(parent=account, depends_on=[rai_policy]),
 )
 
-# ── 5. Foundry project ──────────────────────────────────────────────────────
 
+# ── 7. Foundry project ─────────────────────────────────────────────────────
 project = cognitiveservices.Project(
     "project",
     account_name=account.name,
@@ -302,201 +258,214 @@ project = cognitiveservices.Project(
     project_name=PROJECT_NAME,
     location=LOCATION,
     identity=cognitiveservices.IdentityArgs(type="SystemAssigned"),
-    opts=pulumi.ResourceOptions(parent=account, depends_on=[deployment]),
+    opts=pulumi.ResourceOptions(parent=account, depends_on=[chat_deployment]),
 )
 
-# ── 6. RBAC for the deployer SP ─────────────────────────────────────────────
-# CLAUDE.md gotcha #3: propagation takes 10–30 min before the Responses API
-# stops 401-ing. Scoped to the account so any project under it is reachable.
 
-deployer_oid = _deployer_object_id()
-subscription_id = os.environ["ARM_SUBSCRIPTION_ID"]
+# ── 8. Capability host — unlocks hosted agents on this account ─────────────
+capability_host = cognitiveservices.AccountCapabilityHost(
+    "capability-host",
+    account_name=account.name,
+    resource_group_name=rg.name,
+    capability_host_name=CAPABILITY_HOST_NAME,
+    capability_host_properties=cognitiveservices.CapabilityHostArgs(
+        capability_host_kind="Agents",
+    ),
+    opts=pulumi.ResourceOptions(parent=account, depends_on=[project]),
+)
 
-cognitive_services_user = authorization.RoleAssignment(
+
+# ── 9. Deployer RBAC ───────────────────────────────────────────────────────
+deployer_cog_user = authorization.RoleAssignment(
     "deployer-cog-svc-user",
     principal_id=deployer_oid,
     principal_type="ServicePrincipal",
-    role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{COGNITIVE_SERVICES_USER_ROLE_ID}",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{COGNITIVE_SERVICES_USER}"
+    ),
     scope=account.id,
     opts=pulumi.ResourceOptions(depends_on=[project]),
 )
 
-azure_ai_user = authorization.RoleAssignment(
+deployer_ai_user = authorization.RoleAssignment(
     "deployer-ai-user",
     principal_id=deployer_oid,
     principal_type="ServicePrincipal",
-    role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{AZURE_AI_USER_ROLE_ID}",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{AZURE_AI_USER}"
+    ),
     scope=account.id,
-    opts=pulumi.ResourceOptions(depends_on=[cognitive_services_user]),
+    opts=pulumi.ResourceOptions(depends_on=[deployer_cog_user]),
 )
 
-# ── 7. Bridged provider pointing at THIS project ────────────────────────────
-# The Foundry data-plane endpoint is deterministic: custom subdomain + the
-# standard services.ai.azure.com path + project name. `project_endpoint` is
-# the only provider field we need to set; auth comes from ARM_* env vars that
-# the ESC env exports (see CLAUDE.md §Bridged provider).
+deployer_ai_pm = authorization.RoleAssignment(
+    "deployer-ai-project-manager",
+    principal_id=deployer_oid,
+    principal_type="ServicePrincipal",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{AZURE_AI_PROJECT_MANAGER}"
+    ),
+    scope=account.id,
+    opts=pulumi.ResourceOptions(depends_on=[deployer_ai_user]),
+)
 
-# NOTE: `project.name` is the ARM path `<account>/<project>`, not the bare
-# project name — use the literal PROJECT_NAME for the data-plane URL.
-project_endpoint = f"https://{ACCOUNT_NAME}.services.ai.azure.com/api/projects/{PROJECT_NAME}"
+
+# ── 10. AcrPull RBAC — both Foundry MI and Project MI ──────────────────────
+# Foundry's hosted-agent runtime resolves images using the project MI (per
+# the deploy-hosted-agent docs); the account MI also needs AcrPull because
+# the platform's outer pull path uses it. Granting both avoids "Failed to
+# pull container image" errors that appear after RBAC propagation.
+foundry_mi_acr_pull = authorization.RoleAssignment(
+    "foundry-mi-acr-pull",
+    principal_id=account.identity.apply(lambda i: i.principal_id if i else ""),
+    principal_type="ServicePrincipal",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{ACR_PULL}"
+    ),
+    scope=acr.id,
+    opts=pulumi.ResourceOptions(depends_on=[acr, account]),
+)
+
+project_mi_acr_pull = authorization.RoleAssignment(
+    "project-mi-acr-pull",
+    principal_id=project.identity.apply(lambda i: i.principal_id if i else ""),
+    principal_type="ServicePrincipal",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{ACR_PULL}"
+    ),
+    scope=acr.id,
+    opts=pulumi.ResourceOptions(depends_on=[acr, project]),
+)
+
+
+# ── 11. ProjectConnection → ACR ────────────────────────────────────────────
+# Foundry needs a `ContainerRegistry` connection in addition to RBAC — the
+# hosted-agent platform uses it to resolve the registry at image-pull time.
+# `authType=ManagedIdentity` with `credentials.clientId = project_mi.principal_id`
+# matches the azd-ai-starter-basic Bicep template.
+acr_connection = cognitiveservices.ProjectConnection(
+    "acr-connection",
+    account_name=account.name,
+    project_name=PROJECT_NAME,
+    resource_group_name=rg.name,
+    connection_name=ACR_CONNECTION_NAME,
+    properties={
+        "category": "ContainerRegistry",
+        "authType": "ManagedIdentity",
+        "target": acr.login_server,
+        "isSharedToAll": True,
+        "metadata": {"ResourceId": acr.id},
+        "credentials": {
+            "clientId": project.identity.apply(
+                lambda i: i.principal_id if i else ""
+            ),
+            "resourceId": acr.id,
+        },
+    },
+    opts=pulumi.ResourceOptions(
+        parent=project,
+        depends_on=[capability_host, project_mi_acr_pull, foundry_mi_acr_pull],
+    ),
+)
+
+
+# ── 12. AgentV2 — kind=hosted, the deployed container ──────────────────────
+project_endpoint = (
+    f"https://{ACCOUNT_NAME}.services.ai.azure.com/api/projects/{PROJECT_NAME}"
+)
 
 foundry_provider = foundry.Provider(
     "foundry",
     project_endpoint=project_endpoint,
     opts=pulumi.ResourceOptions(
-        depends_on=[deployment, project, cognitive_services_user, azure_ai_user],
+        depends_on=[
+            chat_deployment,
+            project,
+            capability_host,
+            deployer_cog_user,
+            deployer_ai_user,
+            deployer_ai_pm,
+            acr_connection,
+        ]
     ),
 )
 
-# ── 8. Upload fraud-policy docs as Foundry files ────────────────────────────
-
-_policies_dir = pathlib.Path(__file__).parent.parent / "fraud-policies"
-_policy_files = sorted(_policies_dir.glob("*.md"))
-
-policy_uploads = [
-    foundry.FileV2(
-        f"policy-{path.stem}",
-        source=str(path),
-        purpose="assistants",
-        opts=pulumi.ResourceOptions(provider=foundry_provider),
-    )
-    for path in _policy_files
-]
-
-# ── 9. Vector store over the uploaded files ─────────────────────────────────
-# expiry_days=30 keeps storage costs in check for a demo stack; extend if a
-# live workshop runs longer than a month. The bridged provider waits for the
-# index to finish before returning.
-
-vector_store = foundry.VectorStoreV2(
-    "fraud-policies",
-    name="fraud-policies",
-    file_ids=[f.id for f in policy_uploads],
-    expiry_anchor="last_active_at",
-    expiry_days=30,
-    opts=pulumi.ResourceOptions(provider=foundry_provider),
-)
-
-# ── 10. Two AgentV2 definitions (both kind=prompt) ──────────────────────────
-# Both agents live under the same project, share the same model deployment
-# and the same fraud-policy vector store. They differ in instructions and in
-# their one *function* tool — the detection agent can only block, the review
-# agent can only escalate. This is the "specialised agents under one product
-# line" pattern that AgentApplication (below) consolidates.
-
-_file_search_tool = foundry.AgentV2ToolArgs(
-    type="file_search",
-    vector_store_ids=[vector_store.id],
-    max_num_results=4,
-)
-
-detection_agent = foundry.AgentV2(
+fraud_agent = foundry.AgentV2(
     "fraud-detection-agent",
-    name=DETECTION_AGENT_NAME,
-    model=MODEL_DEPLOYMENT_NAME,
-    kind="prompt",
-    instructions=DETECTION_PROMPT,
-    tools=[
-        foundry.AgentV2ToolArgs(
-            type="function",
-            function=foundry.AgentV2ToolFunctionArgs(
-                name="block_credit_card",
-                description=(
-                    "Block the user's credit card and open a fraud ticket. "
-                    "Call only when a fraud-policy rule matches."
-                ),
-                parameters_json=json.dumps(BLOCK_CARD_PARAMETERS),
-            ),
+    name=AGENT_NAME,
+    kind="hosted",
+    model=CHAT_MODEL_DEPLOYMENT,
+    instructions=(
+        "Hosted MAF fraud-detection agent. The actual SYSTEM_PROMPT is baked "
+        "into the container's agent.py — see ../fraud-detection-agent/."
+    ),
+    image=agent_image_uri,
+    cpu="1",
+    memory="2Gi",
+    container_protocol_versions=[
+        foundry.AgentV2ContainerProtocolVersionArgs(
+            protocol="responses", version="1.0.0"
         ),
-        _file_search_tool,
     ],
+    environment_variables={
+        "MODEL_DEPLOYMENT_NAME": CHAT_MODEL_DEPLOYMENT,
+    },
+    warmup=True,
+    warmup_timeout="5m",
     opts=pulumi.ResourceOptions(
         provider=foundry_provider,
-        depends_on=[deployment],
-    ),
-)
-
-review_agent = foundry.AgentV2(
-    "fraud-review-agent",
-    name=REVIEW_AGENT_NAME,
-    model=MODEL_DEPLOYMENT_NAME,
-    kind="prompt",
-    instructions=REVIEW_PROMPT,
-    tools=[
-        foundry.AgentV2ToolArgs(
-            type="function",
-            function=foundry.AgentV2ToolFunctionArgs(
-                name="escalate_to_supervisor",
-                description=(
-                    "Escalate an existing fraud ticket to a human supervisor. "
-                    "Call when the block looks shaky or a mitigating condition "
-                    "plausibly applies."
-                ),
-                parameters_json=json.dumps(ESCALATE_PARAMETERS),
-            ),
-        ),
-        _file_search_tool,
-    ],
-    opts=pulumi.ResourceOptions(
-        provider=foundry_provider,
-        depends_on=[deployment, detection_agent],
-    ),
-)
-
-# ── 11. AgentApplication — control-plane product wrapping both agents ───────
-# Control-plane construct (Microsoft.CognitiveServices/accounts/projects/agents/
-# applications) that *consolidates* multiple data-plane AgentV2 definitions
-# under a single branded application with a dedicated invocation endpoint
-# (base_url), an authorization policy, and a traffic-routing policy.
-#
-# For this demo we just register both agents in the `agents` list so the
-# Foundry portal shows them as one "Fraud Operations" product. A production
-# deployment would also configure `traffic_routing_policy` (canary / blue-
-# green across versions) and `authorization_policy` (who may invoke the app).
-#
-# Note: `invoke_agent.py` still calls the Responses API with the *agent*
-# name in `agent_reference` — that's the data-plane path. The AgentApplication
-# is reached via its own `base_url`, which is the control-plane path. See
-# README.md §Control plane vs data plane.
-
-fraud_ops_app = cognitiveservices.AgentApplication(
-    "fraud-ops-app",
-    # Use literal names rather than Outputs for the ARM path parameters — the
-    # SDK's preview-time regex check treats unknown Outputs as empty strings.
-    account_name=ACCOUNT_NAME,
-    project_name=PROJECT_NAME,
-    resource_group_name=rg.name,
-    name=AGENT_APPLICATION_NAME,
-    properties=cognitiveservices.AgenticApplicationPropertiesArgs(
-        display_name="Fraud Operations",
-        description=(
-            "Consolidated fraud-ops agent suite: the detection agent triages "
-            "alerts, the review agent second-opinions any block before it "
-            "reaches the customer."
-        ),
-        agents=[
-            cognitiveservices.AgentReferencePropertiesArgs(
-                agent_name=DETECTION_AGENT_NAME,
-            ),
-            cognitiveservices.AgentReferencePropertiesArgs(
-                agent_name=REVIEW_AGENT_NAME,
-            ),
+        depends_on=[
+            agent_image,
+            chat_deployment,
+            capability_host,
+            acr_connection,
+            foundry_mi_acr_pull,
+            project_mi_acr_pull,
         ],
     ),
-    opts=pulumi.ResourceOptions(
-        parent=project,
-        depends_on=[detection_agent, review_agent],
-    ),
 )
 
-# ── Exports ─────────────────────────────────────────────────────────────────
 
+# ── 13. Hosted-agent runtime RBAC ──────────────────────────────────────────
+# Foundry mints a dedicated Entra identity per hosted agent. It needs
+# Azure AI User on the account to call the model deployment at runtime.
+authorization.RoleAssignment(
+    "fraud-agent-ai-user",
+    principal_id=fraud_agent.instance_identity.apply(
+        lambda ii: ii["principal_id"] if ii else ""
+    ),
+    principal_type="ServicePrincipal",
+    role_definition_id=(
+        f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/"
+        f"roleDefinitions/{AZURE_AI_USER}"
+    ),
+    scope=account.id,
+)
+
+
+# Per-agent Responses URL — what `test.sh` POSTs to. Note: the path is
+# ``protocols/openai/responses`` (no ``/v1/`` segment) plus the
+# ``api-version=v1`` query param. Stage 3's URLs include ``/v1/`` for legacy
+# reasons; the current platform serves both, but the docs example uses this
+# shorter form.
+fraud_responses_url = (
+    f"{project_endpoint}/agents/{AGENT_NAME}/endpoint/protocols/openai/responses?api-version=v1"
+)
+
+
+# ── Exports ────────────────────────────────────────────────────────────────
 pulumi.export("resource_group_name", rg.name)
 pulumi.export("account_name", account.name)
 pulumi.export("project_name", project.name)
 pulumi.export("project_endpoint", project_endpoint)
-pulumi.export("model_deployment_name", deployment.name)
-pulumi.export("vector_store_id", vector_store.id)
-pulumi.export("detection_agent_name", detection_agent.name)
-pulumi.export("review_agent_name", review_agent.name)
-pulumi.export("agent_application_name", fraud_ops_app.name)
+pulumi.export("chat_model_deployment", chat_deployment.name)
+pulumi.export("rai_policy_name", rai_policy.name)
+pulumi.export("acr_login_server", acr.login_server)
+pulumi.export("agent_image_uri", agent_image_uri)
+pulumi.export("agent_name", fraud_agent.name)
+pulumi.export("fraud_responses_url", fraud_responses_url)

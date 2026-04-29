@@ -10,8 +10,12 @@ from .agent import *
 from .agent_v2 import *
 from .file import *
 from .file_v2 import *
+from .knowledge_base import *
+from .knowledge_source import *
 from .memory_store_v2 import *
+from .project_index import *
 from .provider import *
+from .toolbox_v2 import *
 from .vector_store import *
 from .vector_store_v2 import *
 from ._inputs import *
@@ -61,10 +65,42 @@ _utilities.register(
  },
  {
   "pkg": "azurefoundry",
+  "mod": "index/knowledgeBase",
+  "fqn": "pulumi_azurefoundry",
+  "classes": {
+   "azurefoundry:index/knowledgeBase:KnowledgeBase": "KnowledgeBase"
+  }
+ },
+ {
+  "pkg": "azurefoundry",
+  "mod": "index/knowledgeSource",
+  "fqn": "pulumi_azurefoundry",
+  "classes": {
+   "azurefoundry:index/knowledgeSource:KnowledgeSource": "KnowledgeSource"
+  }
+ },
+ {
+  "pkg": "azurefoundry",
   "mod": "index/memoryStoreV2",
   "fqn": "pulumi_azurefoundry",
   "classes": {
    "azurefoundry:index/memoryStoreV2:MemoryStoreV2": "MemoryStoreV2"
+  }
+ },
+ {
+  "pkg": "azurefoundry",
+  "mod": "index/projectIndex",
+  "fqn": "pulumi_azurefoundry",
+  "classes": {
+   "azurefoundry:index/projectIndex:ProjectIndex": "ProjectIndex"
+  }
+ },
+ {
+  "pkg": "azurefoundry",
+  "mod": "index/toolboxV2",
+  "fqn": "pulumi_azurefoundry",
+  "classes": {
+   "azurefoundry:index/toolboxV2:ToolboxV2": "ToolboxV2"
   }
  },
  {

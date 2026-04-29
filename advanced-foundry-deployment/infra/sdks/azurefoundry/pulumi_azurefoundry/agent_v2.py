@@ -33,22 +33,39 @@ class AgentV2Args:
                  metadata: Optional[pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  name: Optional[pulumi.Input[_builtins.str]] = None,
                  structured_inputs_json: Optional[pulumi.Input[_builtins.str]] = None,
-                 tools: Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]] = None):
+                 tools: Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]] = None,
+                 warmup: Optional[pulumi.Input[_builtins.bool]] = None,
+                 warmup_timeout: Optional[pulumi.Input[_builtins.str]] = None):
         """
         The set of arguments for constructing a AgentV2 resource.
 
+        :param pulumi.Input[_builtins.str] kind: Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+               `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+               otherwise.
+        :param pulumi.Input[_builtins.str] model: Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+               runtime model your container talks to via the Foundry-managed identity.
         :param pulumi.Input[Sequence[pulumi.Input['AgentV2ContainerProtocolVersionArgs']]] container_protocol_versions: Protocols the container speaks. Required for `container_app`/`hosted` kinds. Today the valid protocols are `responses`
                (Azure OpenAI Responses API) and `a2a` (Agent-to-Agent).
         :param pulumi.Input[_builtins.str] cpu: vCPU allocation as a string (e.g. `1`, `2`). Required for `container_app`/`hosted` kinds. Allowed pairs: see the Foundry
                hosted-agent size matrix.
+        :param pulumi.Input[_builtins.str] description: Human-readable description, surfaced in the Foundry portal.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] environment_variables: Env vars injected into the hosted agent container. Do not put secrets here — use a connection to a secret store
                instead.
         :param pulumi.Input[_builtins.str] image: Container image URL including tag. Required when `kind` is `container_app` or `hosted`; ignored for `prompt`. Example:
                `myacr.azurecr.io/fraud-agent:0.1.0`.
+        :param pulumi.Input[_builtins.str] instructions: System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
         :param pulumi.Input[_builtins.str] memory: Memory allocation in GiB as a string (e.g. `2Gi`, `4Gi`). Required for `container_app`/`hosted` kinds.
+        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] metadata: Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        :param pulumi.Input[_builtins.str] name: User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
         :param pulumi.Input[_builtins.str] structured_inputs_json: JSON string describing the agent's `structured_inputs` schema. Use `jsonencode({...})` in HCL or `json.dumps({...})` in
                a Pulumi program.
-        :param pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]] tools: Tools enabled for the agent.
+        :param pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]] tools: Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+               `mcp`, ...) matching the `type`; the others are ignored.
+        :param pulumi.Input[_builtins.bool] warmup: When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+               endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+               `false`.
+        :param pulumi.Input[_builtins.str] warmup_timeout: Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+               to `5m`.
         """
         pulumi.set(__self__, "kind", kind)
         pulumi.set(__self__, "model", model)
@@ -74,10 +91,19 @@ class AgentV2Args:
             pulumi.set(__self__, "structured_inputs_json", structured_inputs_json)
         if tools is not None:
             pulumi.set(__self__, "tools", tools)
+        if warmup is not None:
+            pulumi.set(__self__, "warmup", warmup)
+        if warmup_timeout is not None:
+            pulumi.set(__self__, "warmup_timeout", warmup_timeout)
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> pulumi.Input[_builtins.str]:
+        """
+        Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+        `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+        otherwise.
+        """
         return pulumi.get(self, "kind")
 
     @kind.setter
@@ -87,6 +113,10 @@ class AgentV2Args:
     @_builtins.property
     @pulumi.getter
     def model(self) -> pulumi.Input[_builtins.str]:
+        """
+        Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+        runtime model your container talks to via the Foundry-managed identity.
+        """
         return pulumi.get(self, "model")
 
     @model.setter
@@ -122,6 +152,9 @@ class AgentV2Args:
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Human-readable description, surfaced in the Foundry portal.
+        """
         return pulumi.get(self, "description")
 
     @description.setter
@@ -157,6 +190,9 @@ class AgentV2Args:
     @_builtins.property
     @pulumi.getter
     def instructions(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        """
         return pulumi.get(self, "instructions")
 
     @instructions.setter
@@ -178,6 +214,9 @@ class AgentV2Args:
     @_builtins.property
     @pulumi.getter
     def metadata(self) -> Optional[pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]:
+        """
+        Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        """
         return pulumi.get(self, "metadata")
 
     @metadata.setter
@@ -187,6 +226,9 @@ class AgentV2Args:
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
+        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -210,13 +252,41 @@ class AgentV2Args:
     @pulumi.getter
     def tools(self) -> Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]]:
         """
-        Tools enabled for the agent.
+        Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+        `mcp`, ...) matching the `type`; the others are ignored.
         """
         return pulumi.get(self, "tools")
 
     @tools.setter
     def tools(self, value: Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]]):
         pulumi.set(self, "tools", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def warmup(self) -> Optional[pulumi.Input[_builtins.bool]]:
+        """
+        When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+        endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+        `false`.
+        """
+        return pulumi.get(self, "warmup")
+
+    @warmup.setter
+    def warmup(self, value: Optional[pulumi.Input[_builtins.bool]]):
+        pulumi.set(self, "warmup", value)
+
+    @_builtins.property
+    @pulumi.getter(name="warmupTimeout")
+    def warmup_timeout(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+        to `5m`.
+        """
+        return pulumi.get(self, "warmup_timeout")
+
+    @warmup_timeout.setter
+    def warmup_timeout(self, value: Optional[pulumi.Input[_builtins.str]]):
+        pulumi.set(self, "warmup_timeout", value)
 
 
 @pulumi.input_type
@@ -228,6 +298,7 @@ class _AgentV2State:
                  description: Optional[pulumi.Input[_builtins.str]] = None,
                  environment_variables: Optional[pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
                  image: Optional[pulumi.Input[_builtins.str]] = None,
+                 instance_identity: Optional[pulumi.Input['AgentV2InstanceIdentityArgs']] = None,
                  instructions: Optional[pulumi.Input[_builtins.str]] = None,
                  kind: Optional[pulumi.Input[_builtins.str]] = None,
                  memory: Optional[pulumi.Input[_builtins.str]] = None,
@@ -236,7 +307,9 @@ class _AgentV2State:
                  name: Optional[pulumi.Input[_builtins.str]] = None,
                  structured_inputs_json: Optional[pulumi.Input[_builtins.str]] = None,
                  tools: Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]] = None,
-                 version: Optional[pulumi.Input[_builtins.str]] = None):
+                 version: Optional[pulumi.Input[_builtins.str]] = None,
+                 warmup: Optional[pulumi.Input[_builtins.bool]] = None,
+                 warmup_timeout: Optional[pulumi.Input[_builtins.str]] = None):
         """
         Input properties used for looking up and filtering AgentV2 resources.
 
@@ -244,14 +317,33 @@ class _AgentV2State:
                (Azure OpenAI Responses API) and `a2a` (Agent-to-Agent).
         :param pulumi.Input[_builtins.str] cpu: vCPU allocation as a string (e.g. `1`, `2`). Required for `container_app`/`hosted` kinds. Allowed pairs: see the Foundry
                hosted-agent size matrix.
+        :param pulumi.Input[_builtins.float] created_at: Unix timestamp (seconds) when the latest version of the agent was created.
+        :param pulumi.Input[_builtins.str] description: Human-readable description, surfaced in the Foundry portal.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] environment_variables: Env vars injected into the hosted agent container. Do not put secrets here — use a connection to a secret store
                instead.
         :param pulumi.Input[_builtins.str] image: Container image URL including tag. Required when `kind` is `container_app` or `hosted`; ignored for `prompt`. Example:
                `myacr.azurecr.io/fraud-agent:0.1.0`.
+        :param pulumi.Input['AgentV2InstanceIdentityArgs'] instance_identity: Foundry-managed Entra identity for a hosted-agent version. Computed. Use `client_id` / `principal_id` to grant runtime
+               RBAC (e.g. `Azure AI User` on the Foundry account).
+        :param pulumi.Input[_builtins.str] instructions: System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        :param pulumi.Input[_builtins.str] kind: Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+               `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+               otherwise.
         :param pulumi.Input[_builtins.str] memory: Memory allocation in GiB as a string (e.g. `2Gi`, `4Gi`). Required for `container_app`/`hosted` kinds.
+        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] metadata: Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        :param pulumi.Input[_builtins.str] model: Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+               runtime model your container talks to via the Foundry-managed identity.
+        :param pulumi.Input[_builtins.str] name: User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
         :param pulumi.Input[_builtins.str] structured_inputs_json: JSON string describing the agent's `structured_inputs` schema. Use `jsonencode({...})` in HCL or `json.dumps({...})` in
                a Pulumi program.
-        :param pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]] tools: Tools enabled for the agent.
+        :param pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]] tools: Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+               `mcp`, ...) matching the `type`; the others are ignored.
+        :param pulumi.Input[_builtins.str] version: Foundry-assigned version identifier for the latest definition. Increments on each Update.
+        :param pulumi.Input[_builtins.bool] warmup: When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+               endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+               `false`.
+        :param pulumi.Input[_builtins.str] warmup_timeout: Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+               to `5m`.
         """
         if container_protocol_versions is not None:
             pulumi.set(__self__, "container_protocol_versions", container_protocol_versions)
@@ -265,6 +357,8 @@ class _AgentV2State:
             pulumi.set(__self__, "environment_variables", environment_variables)
         if image is not None:
             pulumi.set(__self__, "image", image)
+        if instance_identity is not None:
+            pulumi.set(__self__, "instance_identity", instance_identity)
         if instructions is not None:
             pulumi.set(__self__, "instructions", instructions)
         if kind is not None:
@@ -283,6 +377,10 @@ class _AgentV2State:
             pulumi.set(__self__, "tools", tools)
         if version is not None:
             pulumi.set(__self__, "version", version)
+        if warmup is not None:
+            pulumi.set(__self__, "warmup", warmup)
+        if warmup_timeout is not None:
+            pulumi.set(__self__, "warmup_timeout", warmup_timeout)
 
     @_builtins.property
     @pulumi.getter(name="containerProtocolVersions")
@@ -313,6 +411,9 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter(name="createdAt")
     def created_at(self) -> Optional[pulumi.Input[_builtins.float]]:
+        """
+        Unix timestamp (seconds) when the latest version of the agent was created.
+        """
         return pulumi.get(self, "created_at")
 
     @created_at.setter
@@ -322,6 +423,9 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Human-readable description, surfaced in the Foundry portal.
+        """
         return pulumi.get(self, "description")
 
     @description.setter
@@ -355,8 +459,24 @@ class _AgentV2State:
         pulumi.set(self, "image", value)
 
     @_builtins.property
+    @pulumi.getter(name="instanceIdentity")
+    def instance_identity(self) -> Optional[pulumi.Input['AgentV2InstanceIdentityArgs']]:
+        """
+        Foundry-managed Entra identity for a hosted-agent version. Computed. Use `client_id` / `principal_id` to grant runtime
+        RBAC (e.g. `Azure AI User` on the Foundry account).
+        """
+        return pulumi.get(self, "instance_identity")
+
+    @instance_identity.setter
+    def instance_identity(self, value: Optional[pulumi.Input['AgentV2InstanceIdentityArgs']]):
+        pulumi.set(self, "instance_identity", value)
+
+    @_builtins.property
     @pulumi.getter
     def instructions(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        """
         return pulumi.get(self, "instructions")
 
     @instructions.setter
@@ -366,6 +486,11 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def kind(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+        `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+        otherwise.
+        """
         return pulumi.get(self, "kind")
 
     @kind.setter
@@ -387,6 +512,9 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def metadata(self) -> Optional[pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]]:
+        """
+        Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        """
         return pulumi.get(self, "metadata")
 
     @metadata.setter
@@ -396,6 +524,10 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def model(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+        runtime model your container talks to via the Foundry-managed identity.
+        """
         return pulumi.get(self, "model")
 
     @model.setter
@@ -405,6 +537,9 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def name(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
+        """
         return pulumi.get(self, "name")
 
     @name.setter
@@ -428,7 +563,8 @@ class _AgentV2State:
     @pulumi.getter
     def tools(self) -> Optional[pulumi.Input[Sequence[pulumi.Input['AgentV2ToolArgs']]]]:
         """
-        Tools enabled for the agent.
+        Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+        `mcp`, ...) matching the `type`; the others are ignored.
         """
         return pulumi.get(self, "tools")
 
@@ -439,11 +575,41 @@ class _AgentV2State:
     @_builtins.property
     @pulumi.getter
     def version(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Foundry-assigned version identifier for the latest definition. Increments on each Update.
+        """
         return pulumi.get(self, "version")
 
     @version.setter
     def version(self, value: Optional[pulumi.Input[_builtins.str]]):
         pulumi.set(self, "version", value)
+
+    @_builtins.property
+    @pulumi.getter
+    def warmup(self) -> Optional[pulumi.Input[_builtins.bool]]:
+        """
+        When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+        endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+        `false`.
+        """
+        return pulumi.get(self, "warmup")
+
+    @warmup.setter
+    def warmup(self, value: Optional[pulumi.Input[_builtins.bool]]):
+        pulumi.set(self, "warmup", value)
+
+    @_builtins.property
+    @pulumi.getter(name="warmupTimeout")
+    def warmup_timeout(self) -> Optional[pulumi.Input[_builtins.str]]:
+        """
+        Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+        to `5m`.
+        """
+        return pulumi.get(self, "warmup_timeout")
+
+    @warmup_timeout.setter
+    def warmup_timeout(self, value: Optional[pulumi.Input[_builtins.str]]):
+        pulumi.set(self, "warmup_timeout", value)
 
 
 @pulumi.type_token("azurefoundry:index/agentV2:AgentV2")
@@ -465,6 +631,8 @@ class AgentV2(pulumi.CustomResource):
                  name: Optional[pulumi.Input[_builtins.str]] = None,
                  structured_inputs_json: Optional[pulumi.Input[_builtins.str]] = None,
                  tools: Optional[pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]]] = None,
+                 warmup: Optional[pulumi.Input[_builtins.bool]] = None,
+                 warmup_timeout: Optional[pulumi.Input[_builtins.str]] = None,
                  __props__=None):
         """
         Create a AgentV2 resource with the given unique name, props, and options.
@@ -475,14 +643,29 @@ class AgentV2(pulumi.CustomResource):
                (Azure OpenAI Responses API) and `a2a` (Agent-to-Agent).
         :param pulumi.Input[_builtins.str] cpu: vCPU allocation as a string (e.g. `1`, `2`). Required for `container_app`/`hosted` kinds. Allowed pairs: see the Foundry
                hosted-agent size matrix.
+        :param pulumi.Input[_builtins.str] description: Human-readable description, surfaced in the Foundry portal.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] environment_variables: Env vars injected into the hosted agent container. Do not put secrets here — use a connection to a secret store
                instead.
         :param pulumi.Input[_builtins.str] image: Container image URL including tag. Required when `kind` is `container_app` or `hosted`; ignored for `prompt`. Example:
                `myacr.azurecr.io/fraud-agent:0.1.0`.
+        :param pulumi.Input[_builtins.str] instructions: System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        :param pulumi.Input[_builtins.str] kind: Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+               `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+               otherwise.
         :param pulumi.Input[_builtins.str] memory: Memory allocation in GiB as a string (e.g. `2Gi`, `4Gi`). Required for `container_app`/`hosted` kinds.
+        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] metadata: Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        :param pulumi.Input[_builtins.str] model: Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+               runtime model your container talks to via the Foundry-managed identity.
+        :param pulumi.Input[_builtins.str] name: User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
         :param pulumi.Input[_builtins.str] structured_inputs_json: JSON string describing the agent's `structured_inputs` schema. Use `jsonencode({...})` in HCL or `json.dumps({...})` in
                a Pulumi program.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]] tools: Tools enabled for the agent.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]] tools: Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+               `mcp`, ...) matching the `type`; the others are ignored.
+        :param pulumi.Input[_builtins.bool] warmup: When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+               endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+               `false`.
+        :param pulumi.Input[_builtins.str] warmup_timeout: Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+               to `5m`.
         """
         ...
     @overload
@@ -521,6 +704,8 @@ class AgentV2(pulumi.CustomResource):
                  name: Optional[pulumi.Input[_builtins.str]] = None,
                  structured_inputs_json: Optional[pulumi.Input[_builtins.str]] = None,
                  tools: Optional[pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]]] = None,
+                 warmup: Optional[pulumi.Input[_builtins.bool]] = None,
+                 warmup_timeout: Optional[pulumi.Input[_builtins.str]] = None,
                  __props__=None):
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
@@ -547,7 +732,10 @@ class AgentV2(pulumi.CustomResource):
             __props__.__dict__["name"] = name
             __props__.__dict__["structured_inputs_json"] = structured_inputs_json
             __props__.__dict__["tools"] = tools
+            __props__.__dict__["warmup"] = warmup
+            __props__.__dict__["warmup_timeout"] = warmup_timeout
             __props__.__dict__["created_at"] = None
+            __props__.__dict__["instance_identity"] = None
             __props__.__dict__["version"] = None
         super(AgentV2, __self__).__init__(
             'azurefoundry:index/agentV2:AgentV2',
@@ -566,6 +754,7 @@ class AgentV2(pulumi.CustomResource):
             description: Optional[pulumi.Input[_builtins.str]] = None,
             environment_variables: Optional[pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
             image: Optional[pulumi.Input[_builtins.str]] = None,
+            instance_identity: Optional[pulumi.Input[Union['AgentV2InstanceIdentityArgs', 'AgentV2InstanceIdentityArgsDict']]] = None,
             instructions: Optional[pulumi.Input[_builtins.str]] = None,
             kind: Optional[pulumi.Input[_builtins.str]] = None,
             memory: Optional[pulumi.Input[_builtins.str]] = None,
@@ -574,7 +763,9 @@ class AgentV2(pulumi.CustomResource):
             name: Optional[pulumi.Input[_builtins.str]] = None,
             structured_inputs_json: Optional[pulumi.Input[_builtins.str]] = None,
             tools: Optional[pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]]] = None,
-            version: Optional[pulumi.Input[_builtins.str]] = None) -> 'AgentV2':
+            version: Optional[pulumi.Input[_builtins.str]] = None,
+            warmup: Optional[pulumi.Input[_builtins.bool]] = None,
+            warmup_timeout: Optional[pulumi.Input[_builtins.str]] = None) -> 'AgentV2':
         """
         Get an existing AgentV2 resource's state with the given name, id, and optional extra
         properties used to qualify the lookup.
@@ -586,14 +777,33 @@ class AgentV2(pulumi.CustomResource):
                (Azure OpenAI Responses API) and `a2a` (Agent-to-Agent).
         :param pulumi.Input[_builtins.str] cpu: vCPU allocation as a string (e.g. `1`, `2`). Required for `container_app`/`hosted` kinds. Allowed pairs: see the Foundry
                hosted-agent size matrix.
+        :param pulumi.Input[_builtins.float] created_at: Unix timestamp (seconds) when the latest version of the agent was created.
+        :param pulumi.Input[_builtins.str] description: Human-readable description, surfaced in the Foundry portal.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] environment_variables: Env vars injected into the hosted agent container. Do not put secrets here — use a connection to a secret store
                instead.
         :param pulumi.Input[_builtins.str] image: Container image URL including tag. Required when `kind` is `container_app` or `hosted`; ignored for `prompt`. Example:
                `myacr.azurecr.io/fraud-agent:0.1.0`.
+        :param pulumi.Input[Union['AgentV2InstanceIdentityArgs', 'AgentV2InstanceIdentityArgsDict']] instance_identity: Foundry-managed Entra identity for a hosted-agent version. Computed. Use `client_id` / `principal_id` to grant runtime
+               RBAC (e.g. `Azure AI User` on the Foundry account).
+        :param pulumi.Input[_builtins.str] instructions: System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        :param pulumi.Input[_builtins.str] kind: Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+               `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+               otherwise.
         :param pulumi.Input[_builtins.str] memory: Memory allocation in GiB as a string (e.g. `2Gi`, `4Gi`). Required for `container_app`/`hosted` kinds.
+        :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] metadata: Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        :param pulumi.Input[_builtins.str] model: Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+               runtime model your container talks to via the Foundry-managed identity.
+        :param pulumi.Input[_builtins.str] name: User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
         :param pulumi.Input[_builtins.str] structured_inputs_json: JSON string describing the agent's `structured_inputs` schema. Use `jsonencode({...})` in HCL or `json.dumps({...})` in
                a Pulumi program.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]] tools: Tools enabled for the agent.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['AgentV2ToolArgs', 'AgentV2ToolArgsDict']]]] tools: Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+               `mcp`, ...) matching the `type`; the others are ignored.
+        :param pulumi.Input[_builtins.str] version: Foundry-assigned version identifier for the latest definition. Increments on each Update.
+        :param pulumi.Input[_builtins.bool] warmup: When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+               endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+               `false`.
+        :param pulumi.Input[_builtins.str] warmup_timeout: Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+               to `5m`.
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -605,6 +815,7 @@ class AgentV2(pulumi.CustomResource):
         __props__.__dict__["description"] = description
         __props__.__dict__["environment_variables"] = environment_variables
         __props__.__dict__["image"] = image
+        __props__.__dict__["instance_identity"] = instance_identity
         __props__.__dict__["instructions"] = instructions
         __props__.__dict__["kind"] = kind
         __props__.__dict__["memory"] = memory
@@ -614,6 +825,8 @@ class AgentV2(pulumi.CustomResource):
         __props__.__dict__["structured_inputs_json"] = structured_inputs_json
         __props__.__dict__["tools"] = tools
         __props__.__dict__["version"] = version
+        __props__.__dict__["warmup"] = warmup
+        __props__.__dict__["warmup_timeout"] = warmup_timeout
         return AgentV2(resource_name, opts=opts, __props__=__props__)
 
     @_builtins.property
@@ -637,11 +850,17 @@ class AgentV2(pulumi.CustomResource):
     @_builtins.property
     @pulumi.getter(name="createdAt")
     def created_at(self) -> pulumi.Output[_builtins.float]:
+        """
+        Unix timestamp (seconds) when the latest version of the agent was created.
+        """
         return pulumi.get(self, "created_at")
 
     @_builtins.property
     @pulumi.getter
     def description(self) -> pulumi.Output[_builtins.str]:
+        """
+        Human-readable description, surfaced in the Foundry portal.
+        """
         return pulumi.get(self, "description")
 
     @_builtins.property
@@ -663,13 +882,30 @@ class AgentV2(pulumi.CustomResource):
         return pulumi.get(self, "image")
 
     @_builtins.property
+    @pulumi.getter(name="instanceIdentity")
+    def instance_identity(self) -> pulumi.Output['outputs.AgentV2InstanceIdentity']:
+        """
+        Foundry-managed Entra identity for a hosted-agent version. Computed. Use `client_id` / `principal_id` to grant runtime
+        RBAC (e.g. `Azure AI User` on the Foundry account).
+        """
+        return pulumi.get(self, "instance_identity")
+
+    @_builtins.property
     @pulumi.getter
     def instructions(self) -> pulumi.Output[_builtins.str]:
+        """
+        System prompt for the agent. Ignored for hosted agents — the container defines its own behavior.
+        """
         return pulumi.get(self, "instructions")
 
     @_builtins.property
     @pulumi.getter
     def kind(self) -> pulumi.Output[_builtins.str]:
+        """
+        Agent kind. One of `prompt` (LLM + tools, no container), `hosted` / `container_app` (you ship a container image), or
+        `workflow` (experimental). The hosted-only fields are required when `kind` is `hosted` or `container_app`, ignored
+        otherwise.
+        """
         return pulumi.get(self, "kind")
 
     @_builtins.property
@@ -683,16 +919,26 @@ class AgentV2(pulumi.CustomResource):
     @_builtins.property
     @pulumi.getter
     def metadata(self) -> pulumi.Output[Mapping[str, _builtins.str]]:
+        """
+        Arbitrary key/value labels stored alongside the agent. Up to 16 entries.
+        """
         return pulumi.get(self, "metadata")
 
     @_builtins.property
     @pulumi.getter
     def model(self) -> pulumi.Output[_builtins.str]:
+        """
+        Model deployment name (e.g. `gpt-4o-mini`). For prompt agents this is the underlying LLM; for hosted agents it's the
+        runtime model your container talks to via the Foundry-managed identity.
+        """
         return pulumi.get(self, "model")
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> pulumi.Output[_builtins.str]:
+        """
+        User-supplied agent name. Unique within the Foundry project. Changing this forces replacement.
+        """
         return pulumi.get(self, "name")
 
     @_builtins.property
@@ -708,12 +954,35 @@ class AgentV2(pulumi.CustomResource):
     @pulumi.getter
     def tools(self) -> pulumi.Output[Optional[Sequence['outputs.AgentV2Tool']]]:
         """
-        Tools enabled for the agent.
+        Tools enabled for the agent. Order is preserved on the wire. Set the variant block (`code_interpreter`, `function`,
+        `mcp`, ...) matching the `type`; the others are ignored.
         """
         return pulumi.get(self, "tools")
 
     @_builtins.property
     @pulumi.getter
     def version(self) -> pulumi.Output[_builtins.str]:
+        """
+        Foundry-assigned version identifier for the latest definition. Increments on each Update.
+        """
         return pulumi.get(self, "version")
+
+    @_builtins.property
+    @pulumi.getter
+    def warmup(self) -> pulumi.Output[Optional[_builtins.bool]]:
+        """
+        When `true` on a `kind="hosted"` agent, Create blocks until the per-session sandbox responds non-424 on its Responses
+        endpoint. Lets dependent resources rely on the agent being immediately reachable. No-op for `kind="prompt"`. Defaults to
+        `false`.
+        """
+        return pulumi.get(self, "warmup")
+
+    @_builtins.property
+    @pulumi.getter(name="warmupTimeout")
+    def warmup_timeout(self) -> pulumi.Output[Optional[_builtins.str]]:
+        """
+        Maximum time to wait for the agent to become ready when `warmup=true`. Go duration string (e.g. `5m`, `90s`). Defaults
+        to `5m`.
+        """
+        return pulumi.get(self, "warmup_timeout")
 

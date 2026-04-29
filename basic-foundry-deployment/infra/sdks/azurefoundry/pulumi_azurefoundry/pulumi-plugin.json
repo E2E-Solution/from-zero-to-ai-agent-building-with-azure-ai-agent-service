@@ -4,7 +4,7 @@
   "version": "0.8.1",
   "parameterization": {
     "name": "azurefoundry",
-    "version": "0.4.0",
-    "value": "eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkudGVycmFmb3JtLmlvL2Rpcmllbi9henVyZWZvdW5kcnkiLCJ2ZXJzaW9uIjoiMC40LjAifX0="
+    "version": "0.8.4",
+    "value": "eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkudGVycmFmb3JtLmlvL2Rpcmllbi9henVyZWZvdW5kcnkiLCJ2ZXJzaW9uIjoiMC44LjQifX0="
   }
 }

@@ -1,0 +1,4 @@
+agent-framework>=1.1.0
+agent-framework-foundry-hosting==1.0.0a260424
+azure-identity>=1.25.0
+azure-monitor-opentelemetry>=1.6.0

@@ -260,5 +260,24 @@ def check_merchant_reputation(merchant_name: str) -> dict:
     }
 
 
+@mcp.tool
+def block_credit_card(user_id: str, reason: str) -> dict:
+    """Block a user's credit card and open a fraud ticket.
+
+    This is the TERMINAL side-effect tool. Call exactly once per confirmed
+    fraud case. The returned ``ticket_id`` is the customer-facing reference.
+
+    :param user_id: The user whose card to block, e.g. ``user_123``.
+    :param reason: One-sentence, customer-readable reason citing the matched fraud-policy rule.
+    """
+    ticket_id = f"TICKET-{user_id}-BLOCKED"
+    return {
+        "status": "BLOCKED",
+        "ticket_id": ticket_id,
+        "user_id": user_id,
+        "reason": reason,
+    }
+
+
 if __name__ == "__main__":
     mcp.run(transport="http", host="0.0.0.0", port=8080)

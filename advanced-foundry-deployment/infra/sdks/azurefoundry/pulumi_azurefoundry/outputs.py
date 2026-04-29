@@ -18,15 +18,36 @@ from . import outputs
 __all__ = [
     'AgentTool',
     'AgentV2ContainerProtocolVersion',
+    'AgentV2InstanceIdentity',
     'AgentV2Tool',
     'AgentV2ToolAzureAiSearch',
     'AgentV2ToolAzureAiSearchIndex',
     'AgentV2ToolBingGrounding',
     'AgentV2ToolCodeInterpreter',
     'AgentV2ToolFunction',
+    'AgentV2ToolKnowledgeBase',
     'AgentV2ToolMcp',
     'AgentV2ToolMemorySearch',
     'AgentV2ToolOpenapi',
+    'KnowledgeBaseKnowledgeSource',
+    'KnowledgeBaseModel',
+    'KnowledgeBaseModelAzureOpenAi',
+    'KnowledgeBaseRetrievalReasoningEffort',
+    'KnowledgeSourceAzureBlob',
+    'KnowledgeSourceSearchIndex',
+    'KnowledgeSourceSearchIndexSearchField',
+    'KnowledgeSourceSearchIndexSourceDataField',
+    'ProjectIndexAzureSearch',
+    'ProjectIndexAzureSearchFieldMapping',
+    'ToolboxV2Tool',
+    'ToolboxV2ToolAzureAiSearch',
+    'ToolboxV2ToolAzureAiSearchIndex',
+    'ToolboxV2ToolBingGrounding',
+    'ToolboxV2ToolCodeInterpreter',
+    'ToolboxV2ToolFunction',
+    'ToolboxV2ToolMcp',
+    'ToolboxV2ToolMemorySearch',
+    'ToolboxV2ToolOpenapi',
 ]
 
 @pulumi.output_type
@@ -52,18 +73,78 @@ class AgentV2ContainerProtocolVersion(dict):
     def __init__(__self__, *,
                  protocol: _builtins.str,
                  version: _builtins.str):
+        """
+        :param _builtins.str protocol: `responses` or `a2a`.
+        :param _builtins.str version: Protocol version, e.g. `v1`.
+        """
         pulumi.set(__self__, "protocol", protocol)
         pulumi.set(__self__, "version", version)
 
     @_builtins.property
     @pulumi.getter
     def protocol(self) -> _builtins.str:
+        """
+        `responses` or `a2a`.
+        """
         return pulumi.get(self, "protocol")
 
     @_builtins.property
     @pulumi.getter
     def version(self) -> _builtins.str:
+        """
+        Protocol version, e.g. `v1`.
+        """
         return pulumi.get(self, "version")
+
+
+@pulumi.output_type
+class AgentV2InstanceIdentity(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "clientId":
+            suggest = "client_id"
+        elif key == "principalId":
+            suggest = "principal_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in AgentV2InstanceIdentity. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        AgentV2InstanceIdentity.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        AgentV2InstanceIdentity.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 client_id: Optional[_builtins.str] = None,
+                 principal_id: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str client_id: Application (client) ID of the agent's managed identity.
+        :param _builtins.str principal_id: Object (principal) ID of the agent's managed identity. Use this in role assignments.
+        """
+        if client_id is not None:
+            pulumi.set(__self__, "client_id", client_id)
+        if principal_id is not None:
+            pulumi.set(__self__, "principal_id", principal_id)
+
+    @_builtins.property
+    @pulumi.getter(name="clientId")
+    def client_id(self) -> Optional[_builtins.str]:
+        """
+        Application (client) ID of the agent's managed identity.
+        """
+        return pulumi.get(self, "client_id")
+
+    @_builtins.property
+    @pulumi.getter(name="principalId")
+    def principal_id(self) -> Optional[_builtins.str]:
+        """
+        Object (principal) ID of the agent's managed identity. Use this in role assignments.
+        """
+        return pulumi.get(self, "principal_id")
 
 
 @pulumi.output_type
@@ -77,6 +158,8 @@ class AgentV2Tool(dict):
             suggest = "bing_grounding"
         elif key == "codeInterpreter":
             suggest = "code_interpreter"
+        elif key == "knowledgeBase":
+            suggest = "knowledge_base"
         elif key == "maxNumResults":
             suggest = "max_num_results"
         elif key == "memorySearch":
@@ -101,13 +184,24 @@ class AgentV2Tool(dict):
                  bing_grounding: Optional['outputs.AgentV2ToolBingGrounding'] = None,
                  code_interpreter: Optional['outputs.AgentV2ToolCodeInterpreter'] = None,
                  function: Optional['outputs.AgentV2ToolFunction'] = None,
+                 knowledge_base: Optional['outputs.AgentV2ToolKnowledgeBase'] = None,
                  max_num_results: Optional[_builtins.float] = None,
                  mcp: Optional['outputs.AgentV2ToolMcp'] = None,
                  memory_search: Optional['outputs.AgentV2ToolMemorySearch'] = None,
                  openapi: Optional['outputs.AgentV2ToolOpenapi'] = None,
                  vector_store_ids: Optional[Sequence[_builtins.str]] = None):
         """
-        :param 'AgentV2ToolMemorySearchArgs' memory_search: Attach a Foundry Memory store (preview). Wire type is `memory_search_preview`; provider accepts the shorter `memory_search` for forward-compat.
+        :param _builtins.str type: Tool type. One of `file_search`, `code_interpreter`, `web_search`, `bing_grounding`, `function`, `openapi`, `mcp`, `azure_ai_search`, `memory_search`, `knowledge_base`.
+        :param 'AgentV2ToolAzureAiSearchArgs' azure_ai_search: Azure AI Search retrieval. Used when `type = "azure_ai_search"`. One or more `indexes` are queried per request.
+        :param 'AgentV2ToolBingGroundingArgs' bing_grounding: Bing Search v7 grounding via a project connection. Used when `type = "bing_grounding"`. For the managed Foundry-hosted variant that needs no connection, use `type = "web_search"`.
+        :param 'AgentV2ToolCodeInterpreterArgs' code_interpreter: Sandboxed Python execution. Used when `type = "code_interpreter"`.
+        :param 'AgentV2ToolFunctionArgs' function: OpenAI-style function calling. Used when `type = "function"`. `parameters_json` is a JSON Schema describing the function's arguments.
+        :param 'AgentV2ToolKnowledgeBaseArgs' knowledge_base: Foundry IQ knowledge base shorthand. Used when `type = "knowledge_base"`. The provider expands this at extract time into a wire-level `mcp` tool block with `allowed_tools = ["knowledge_base_retrieve"]` and `server_url = knowledge_base_endpoint`. Use it in place of an inline `mcp` block when attaching an `azurefoundry.KnowledgeBase` — the typed variant carries the right defaults and reads cleaner.
+        :param _builtins.float max_num_results: Maximum search hits returned per query. Used when `type = "file_search"`. Defaults to the Foundry server-side default.
+        :param 'AgentV2ToolMcpArgs' mcp: Model Context Protocol server. Used when `type = "mcp"`.
+        :param 'AgentV2ToolMemorySearchArgs' memory_search: Attach a Foundry Memory store (preview). Used when `type = "memory_search"`. The wire spelling is `memory_search_preview` while the feature is in preview; this provider accepts the shorter `memory_search` and translates at the boundary so consumer HCL stays stable across the GA cut-over.
+        :param 'AgentV2ToolOpenapiArgs' openapi: OpenAPI spec inlined as a tool. Used when `type = "openapi"`.
+        :param Sequence[_builtins.str] vector_store_ids: Vector store IDs to search. Used when `type = "file_search"`.
         """
         pulumi.set(__self__, "type", type)
         if azure_ai_search is not None:
@@ -118,6 +212,8 @@ class AgentV2Tool(dict):
             pulumi.set(__self__, "code_interpreter", code_interpreter)
         if function is not None:
             pulumi.set(__self__, "function", function)
+        if knowledge_base is not None:
+            pulumi.set(__self__, "knowledge_base", knowledge_base)
         if max_num_results is not None:
             pulumi.set(__self__, "max_num_results", max_num_results)
         if mcp is not None:
@@ -132,54 +228,89 @@ class AgentV2Tool(dict):
     @_builtins.property
     @pulumi.getter
     def type(self) -> _builtins.str:
+        """
+        Tool type. One of `file_search`, `code_interpreter`, `web_search`, `bing_grounding`, `function`, `openapi`, `mcp`, `azure_ai_search`, `memory_search`, `knowledge_base`.
+        """
         return pulumi.get(self, "type")
 
     @_builtins.property
     @pulumi.getter(name="azureAiSearch")
     def azure_ai_search(self) -> Optional['outputs.AgentV2ToolAzureAiSearch']:
+        """
+        Azure AI Search retrieval. Used when `type = "azure_ai_search"`. One or more `indexes` are queried per request.
+        """
         return pulumi.get(self, "azure_ai_search")
 
     @_builtins.property
     @pulumi.getter(name="bingGrounding")
     def bing_grounding(self) -> Optional['outputs.AgentV2ToolBingGrounding']:
+        """
+        Bing Search v7 grounding via a project connection. Used when `type = "bing_grounding"`. For the managed Foundry-hosted variant that needs no connection, use `type = "web_search"`.
+        """
         return pulumi.get(self, "bing_grounding")
 
     @_builtins.property
     @pulumi.getter(name="codeInterpreter")
     def code_interpreter(self) -> Optional['outputs.AgentV2ToolCodeInterpreter']:
+        """
+        Sandboxed Python execution. Used when `type = "code_interpreter"`.
+        """
         return pulumi.get(self, "code_interpreter")
 
     @_builtins.property
     @pulumi.getter
     def function(self) -> Optional['outputs.AgentV2ToolFunction']:
+        """
+        OpenAI-style function calling. Used when `type = "function"`. `parameters_json` is a JSON Schema describing the function's arguments.
+        """
         return pulumi.get(self, "function")
+
+    @_builtins.property
+    @pulumi.getter(name="knowledgeBase")
+    def knowledge_base(self) -> Optional['outputs.AgentV2ToolKnowledgeBase']:
+        """
+        Foundry IQ knowledge base shorthand. Used when `type = "knowledge_base"`. The provider expands this at extract time into a wire-level `mcp` tool block with `allowed_tools = ["knowledge_base_retrieve"]` and `server_url = knowledge_base_endpoint`. Use it in place of an inline `mcp` block when attaching an `azurefoundry.KnowledgeBase` — the typed variant carries the right defaults and reads cleaner.
+        """
+        return pulumi.get(self, "knowledge_base")
 
     @_builtins.property
     @pulumi.getter(name="maxNumResults")
     def max_num_results(self) -> Optional[_builtins.float]:
+        """
+        Maximum search hits returned per query. Used when `type = "file_search"`. Defaults to the Foundry server-side default.
+        """
         return pulumi.get(self, "max_num_results")
 
     @_builtins.property
     @pulumi.getter
     def mcp(self) -> Optional['outputs.AgentV2ToolMcp']:
+        """
+        Model Context Protocol server. Used when `type = "mcp"`.
+        """
         return pulumi.get(self, "mcp")
 
     @_builtins.property
     @pulumi.getter(name="memorySearch")
     def memory_search(self) -> Optional['outputs.AgentV2ToolMemorySearch']:
         """
-        Attach a Foundry Memory store (preview). Wire type is `memory_search_preview`; provider accepts the shorter `memory_search` for forward-compat.
+        Attach a Foundry Memory store (preview). Used when `type = "memory_search"`. The wire spelling is `memory_search_preview` while the feature is in preview; this provider accepts the shorter `memory_search` and translates at the boundary so consumer HCL stays stable across the GA cut-over.
         """
         return pulumi.get(self, "memory_search")
 
     @_builtins.property
     @pulumi.getter
     def openapi(self) -> Optional['outputs.AgentV2ToolOpenapi']:
+        """
+        OpenAPI spec inlined as a tool. Used when `type = "openapi"`.
+        """
         return pulumi.get(self, "openapi")
 
     @_builtins.property
     @pulumi.getter(name="vectorStoreIds")
     def vector_store_ids(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Vector store IDs to search. Used when `type = "file_search"`.
+        """
         return pulumi.get(self, "vector_store_ids")
 
 
@@ -187,11 +318,17 @@ class AgentV2Tool(dict):
 class AgentV2ToolAzureAiSearch(dict):
     def __init__(__self__, *,
                  indexes: Sequence['outputs.AgentV2ToolAzureAiSearchIndex']):
+        """
+        :param Sequence['AgentV2ToolAzureAiSearchIndexArgs'] indexes: Indexes to query.
+        """
         pulumi.set(__self__, "indexes", indexes)
 
     @_builtins.property
     @pulumi.getter
     def indexes(self) -> Sequence['outputs.AgentV2ToolAzureAiSearchIndex']:
+        """
+        Indexes to query.
+        """
         return pulumi.get(self, "indexes")
 
 
@@ -225,6 +362,12 @@ class AgentV2ToolAzureAiSearchIndex(dict):
                  project_connection_id: _builtins.str,
                  query_type: Optional[_builtins.str] = None,
                  top_k: Optional[_builtins.float] = None):
+        """
+        :param _builtins.str index_name: Name of the index within the search account.
+        :param _builtins.str project_connection_id: Project connection ID for the Azure AI Search account.
+        :param _builtins.str query_type: `simple`, `semantic`, `vector`, `vector_simple_hybrid`, or `vector_semantic_hybrid`. Defaults to Foundry's preference.
+        :param _builtins.float top_k: Maximum hits returned per query. Defaults to the server-side default.
+        """
         pulumi.set(__self__, "index_name", index_name)
         pulumi.set(__self__, "project_connection_id", project_connection_id)
         if query_type is not None:
@@ -235,21 +378,33 @@ class AgentV2ToolAzureAiSearchIndex(dict):
     @_builtins.property
     @pulumi.getter(name="indexName")
     def index_name(self) -> _builtins.str:
+        """
+        Name of the index within the search account.
+        """
         return pulumi.get(self, "index_name")
 
     @_builtins.property
     @pulumi.getter(name="projectConnectionId")
     def project_connection_id(self) -> _builtins.str:
+        """
+        Project connection ID for the Azure AI Search account.
+        """
         return pulumi.get(self, "project_connection_id")
 
     @_builtins.property
     @pulumi.getter(name="queryType")
     def query_type(self) -> Optional[_builtins.str]:
+        """
+        `simple`, `semantic`, `vector`, `vector_simple_hybrid`, or `vector_semantic_hybrid`. Defaults to Foundry's preference.
+        """
         return pulumi.get(self, "query_type")
 
     @_builtins.property
     @pulumi.getter(name="topK")
     def top_k(self) -> Optional[_builtins.float]:
+        """
+        Maximum hits returned per query. Defaults to the server-side default.
+        """
         return pulumi.get(self, "top_k")
 
 
@@ -274,11 +429,17 @@ class AgentV2ToolBingGrounding(dict):
 
     def __init__(__self__, *,
                  connection_id: _builtins.str):
+        """
+        :param _builtins.str connection_id: Project connection ID bound to the Bing Search resource.
+        """
         pulumi.set(__self__, "connection_id", connection_id)
 
     @_builtins.property
     @pulumi.getter(name="connectionId")
     def connection_id(self) -> _builtins.str:
+        """
+        Project connection ID bound to the Bing Search resource.
+        """
         return pulumi.get(self, "connection_id")
 
 
@@ -303,12 +464,18 @@ class AgentV2ToolCodeInterpreter(dict):
 
     def __init__(__self__, *,
                  file_ids: Optional[Sequence[_builtins.str]] = None):
+        """
+        :param Sequence[_builtins.str] file_ids: File IDs available to the code interpreter sandbox.
+        """
         if file_ids is not None:
             pulumi.set(__self__, "file_ids", file_ids)
 
     @_builtins.property
     @pulumi.getter(name="fileIds")
     def file_ids(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        File IDs available to the code interpreter sandbox.
+        """
         return pulumi.get(self, "file_ids")
 
 
@@ -335,6 +502,11 @@ class AgentV2ToolFunction(dict):
                  name: _builtins.str,
                  description: Optional[_builtins.str] = None,
                  parameters_json: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str name: Function name the model will call.
+        :param _builtins.str description: Human-readable description shown to the model.
+        :param _builtins.str parameters_json: JSON Schema (as a string) for the function's parameters. Use `jsonencode({...})` in HCL.
+        """
         pulumi.set(__self__, "name", name)
         if description is not None:
             pulumi.set(__self__, "description", description)
@@ -344,17 +516,114 @@ class AgentV2ToolFunction(dict):
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
+        """
+        Function name the model will call.
+        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
+        """
+        Human-readable description shown to the model.
+        """
         return pulumi.get(self, "description")
 
     @_builtins.property
     @pulumi.getter(name="parametersJson")
     def parameters_json(self) -> Optional[_builtins.str]:
+        """
+        JSON Schema (as a string) for the function's parameters. Use `jsonencode({...})` in HCL.
+        """
         return pulumi.get(self, "parameters_json")
+
+
+@pulumi.output_type
+class AgentV2ToolKnowledgeBase(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "knowledgeBaseEndpoint":
+            suggest = "knowledge_base_endpoint"
+        elif key == "projectConnectionId":
+            suggest = "project_connection_id"
+        elif key == "requireApproval":
+            suggest = "require_approval"
+        elif key == "serverLabel":
+            suggest = "server_label"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in AgentV2ToolKnowledgeBase. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        AgentV2ToolKnowledgeBase.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        AgentV2ToolKnowledgeBase.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 knowledge_base_endpoint: _builtins.str,
+                 project_connection_id: _builtins.str,
+                 headers: Optional[Mapping[str, _builtins.str]] = None,
+                 require_approval: Optional[_builtins.str] = None,
+                 server_label: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str knowledge_base_endpoint: MCP endpoint of the knowledge base. Wire `azurefoundry_knowledge_base.X.mcp_endpoint` directly into this attribute.
+        :param _builtins.str project_connection_id: Project connection (RemoteTool, ProjectManagedIdentity, audience=`https://search.azure.com/`) authorizing the agent to call the KB. Manage it via `azurerm_cognitive_account_project_connection` or `azure-native:cognitiveservices:Connection` — pass its name here.
+        :param Mapping[str, _builtins.str] headers: Optional HTTP headers, e.g. `x-ms-query-source-authorization` for remote-SharePoint per-user ACL enforcement. Marked sensitive — values are redacted from plan / state output.
+        :param _builtins.str require_approval: `always`, `never`, or omitted (Foundry default). Defaults to `"never"` for the typed variant — KB lookups are read-only.
+        :param _builtins.str server_label: Display label shown in tool-call traces. Defaults to `"knowledge-base"`.
+        """
+        pulumi.set(__self__, "knowledge_base_endpoint", knowledge_base_endpoint)
+        pulumi.set(__self__, "project_connection_id", project_connection_id)
+        if headers is not None:
+            pulumi.set(__self__, "headers", headers)
+        if require_approval is not None:
+            pulumi.set(__self__, "require_approval", require_approval)
+        if server_label is not None:
+            pulumi.set(__self__, "server_label", server_label)
+
+    @_builtins.property
+    @pulumi.getter(name="knowledgeBaseEndpoint")
+    def knowledge_base_endpoint(self) -> _builtins.str:
+        """
+        MCP endpoint of the knowledge base. Wire `azurefoundry_knowledge_base.X.mcp_endpoint` directly into this attribute.
+        """
+        return pulumi.get(self, "knowledge_base_endpoint")
+
+    @_builtins.property
+    @pulumi.getter(name="projectConnectionId")
+    def project_connection_id(self) -> _builtins.str:
+        """
+        Project connection (RemoteTool, ProjectManagedIdentity, audience=`https://search.azure.com/`) authorizing the agent to call the KB. Manage it via `azurerm_cognitive_account_project_connection` or `azure-native:cognitiveservices:Connection` — pass its name here.
+        """
+        return pulumi.get(self, "project_connection_id")
+
+    @_builtins.property
+    @pulumi.getter
+    def headers(self) -> Optional[Mapping[str, _builtins.str]]:
+        """
+        Optional HTTP headers, e.g. `x-ms-query-source-authorization` for remote-SharePoint per-user ACL enforcement. Marked sensitive — values are redacted from plan / state output.
+        """
+        return pulumi.get(self, "headers")
+
+    @_builtins.property
+    @pulumi.getter(name="requireApproval")
+    def require_approval(self) -> Optional[_builtins.str]:
+        """
+        `always`, `never`, or omitted (Foundry default). Defaults to `"never"` for the typed variant — KB lookups are read-only.
+        """
+        return pulumi.get(self, "require_approval")
+
+    @_builtins.property
+    @pulumi.getter(name="serverLabel")
+    def server_label(self) -> Optional[_builtins.str]:
+        """
+        Display label shown in tool-call traces. Defaults to `"knowledge-base"`.
+        """
+        return pulumi.get(self, "server_label")
 
 
 @pulumi.output_type
@@ -366,6 +635,8 @@ class AgentV2ToolMcp(dict):
             suggest = "server_label"
         elif key == "serverUrl":
             suggest = "server_url"
+        elif key == "allowedTools":
+            suggest = "allowed_tools"
         elif key == "projectConnectionId":
             suggest = "project_connection_id"
         elif key == "requireApproval":
@@ -385,10 +656,24 @@ class AgentV2ToolMcp(dict):
     def __init__(__self__, *,
                  server_label: _builtins.str,
                  server_url: _builtins.str,
+                 allowed_tools: Optional[Sequence[_builtins.str]] = None,
+                 headers: Optional[Mapping[str, _builtins.str]] = None,
                  project_connection_id: Optional[_builtins.str] = None,
                  require_approval: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str server_label: Display label for the MCP server in tool-call traces.
+        :param _builtins.str server_url: URL of the MCP server. Must be reachable from Foundry's egress.
+        :param Sequence[_builtins.str] allowed_tools: Optional allow-list of MCP tool names the model may invoke. Empty means all advertised tools are available. Set this to scope down a server that exposes more than the agent should use; required for Foundry IQ knowledge bases (`["knowledge_base_retrieve"]`) — though prefer the typed `knowledge_base` variant for that case.
+        :param Mapping[str, _builtins.str] headers: Optional HTTP headers Foundry sends on every MCP request. Common uses: `x-ms-query-source-authorization` for remote-SharePoint knowledge sources, `Foundry-Features: Toolboxes=V1Preview` when consuming a toolbox endpoint, or per-tool bearer tokens for upstreams outside the project-connection auth flow. Marked sensitive — values are redacted from plan / state output.
+        :param _builtins.str project_connection_id: Project connection ID used to authenticate to the MCP server.
+        :param _builtins.str require_approval: `always`, `never`, or omitted (Foundry default). Controls whether the user must approve tool invocations before they run.
+        """
         pulumi.set(__self__, "server_label", server_label)
         pulumi.set(__self__, "server_url", server_url)
+        if allowed_tools is not None:
+            pulumi.set(__self__, "allowed_tools", allowed_tools)
+        if headers is not None:
+            pulumi.set(__self__, "headers", headers)
         if project_connection_id is not None:
             pulumi.set(__self__, "project_connection_id", project_connection_id)
         if require_approval is not None:
@@ -397,21 +682,49 @@ class AgentV2ToolMcp(dict):
     @_builtins.property
     @pulumi.getter(name="serverLabel")
     def server_label(self) -> _builtins.str:
+        """
+        Display label for the MCP server in tool-call traces.
+        """
         return pulumi.get(self, "server_label")
 
     @_builtins.property
     @pulumi.getter(name="serverUrl")
     def server_url(self) -> _builtins.str:
+        """
+        URL of the MCP server. Must be reachable from Foundry's egress.
+        """
         return pulumi.get(self, "server_url")
+
+    @_builtins.property
+    @pulumi.getter(name="allowedTools")
+    def allowed_tools(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Optional allow-list of MCP tool names the model may invoke. Empty means all advertised tools are available. Set this to scope down a server that exposes more than the agent should use; required for Foundry IQ knowledge bases (`["knowledge_base_retrieve"]`) — though prefer the typed `knowledge_base` variant for that case.
+        """
+        return pulumi.get(self, "allowed_tools")
+
+    @_builtins.property
+    @pulumi.getter
+    def headers(self) -> Optional[Mapping[str, _builtins.str]]:
+        """
+        Optional HTTP headers Foundry sends on every MCP request. Common uses: `x-ms-query-source-authorization` for remote-SharePoint knowledge sources, `Foundry-Features: Toolboxes=V1Preview` when consuming a toolbox endpoint, or per-tool bearer tokens for upstreams outside the project-connection auth flow. Marked sensitive — values are redacted from plan / state output.
+        """
+        return pulumi.get(self, "headers")
 
     @_builtins.property
     @pulumi.getter(name="projectConnectionId")
     def project_connection_id(self) -> Optional[_builtins.str]:
+        """
+        Project connection ID used to authenticate to the MCP server.
+        """
         return pulumi.get(self, "project_connection_id")
 
     @_builtins.property
     @pulumi.getter(name="requireApproval")
     def require_approval(self) -> Optional[_builtins.str]:
+        """
+        `always`, `never`, or omitted (Foundry default). Controls whether the user must approve tool invocations before they run.
+        """
         return pulumi.get(self, "require_approval")
 
 
@@ -440,6 +753,11 @@ class AgentV2ToolMemorySearch(dict):
                  memory_store_name: _builtins.str,
                  scope: Optional[_builtins.str] = None,
                  update_delay: Optional[_builtins.float] = None):
+        """
+        :param _builtins.str memory_store_name: Name of the `azurefoundry.MemoryStoreV2` to attach.
+        :param _builtins.str scope: Memory scope expression. Use `"{{$userId}}"` to resolve from the `x-memory-user-id` header or the caller's Entra identity.
+        :param _builtins.float update_delay: Seconds of inactivity before extracted memories are written back to the store. Defaults to 300.
+        """
         pulumi.set(__self__, "memory_store_name", memory_store_name)
         if scope is not None:
             pulumi.set(__self__, "scope", scope)
@@ -449,16 +767,25 @@ class AgentV2ToolMemorySearch(dict):
     @_builtins.property
     @pulumi.getter(name="memoryStoreName")
     def memory_store_name(self) -> _builtins.str:
+        """
+        Name of the `azurefoundry.MemoryStoreV2` to attach.
+        """
         return pulumi.get(self, "memory_store_name")
 
     @_builtins.property
     @pulumi.getter
     def scope(self) -> Optional[_builtins.str]:
+        """
+        Memory scope expression. Use `"{{$userId}}"` to resolve from the `x-memory-user-id` header or the caller's Entra identity.
+        """
         return pulumi.get(self, "scope")
 
     @_builtins.property
     @pulumi.getter(name="updateDelay")
     def update_delay(self) -> Optional[_builtins.float]:
+        """
+        Seconds of inactivity before extracted memories are written back to the store. Defaults to 300.
+        """
         return pulumi.get(self, "update_delay")
 
 
@@ -487,32 +814,1218 @@ class AgentV2ToolOpenapi(dict):
                  name: _builtins.str,
                  spec_json: _builtins.str,
                  auth_type: Optional[_builtins.str] = None,
-                 description: Optional[_builtins.str] = None):
+                 description: Optional[_builtins.str] = None,
+                 headers: Optional[Mapping[str, _builtins.str]] = None):
+        """
+        :param _builtins.str name: Tool name surfaced to the model.
+        :param _builtins.str spec_json: OpenAPI 3.x spec serialized as a JSON string. Use `jsonencode({...})` or `file("spec.json")` in HCL.
+        :param _builtins.str auth_type: `anonymous` (default) or `connection`. When `connection`, Foundry uses the project connection bound to the API host.
+        :param _builtins.str description: Human-readable description shown to the model.
+        :param Mapping[str, _builtins.str] headers: Optional HTTP headers Foundry sends on every outbound call to the API. Useful for upstreams that gate on a custom header outside the spec's `securitySchemes` (legacy APIs, dev/test stubs). Marked sensitive — values are redacted from plan / state output.
+        """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "spec_json", spec_json)
         if auth_type is not None:
             pulumi.set(__self__, "auth_type", auth_type)
         if description is not None:
             pulumi.set(__self__, "description", description)
+        if headers is not None:
+            pulumi.set(__self__, "headers", headers)
 
     @_builtins.property
     @pulumi.getter
     def name(self) -> _builtins.str:
+        """
+        Tool name surfaced to the model.
+        """
         return pulumi.get(self, "name")
 
     @_builtins.property
     @pulumi.getter(name="specJson")
     def spec_json(self) -> _builtins.str:
+        """
+        OpenAPI 3.x spec serialized as a JSON string. Use `jsonencode({...})` or `file("spec.json")` in HCL.
+        """
         return pulumi.get(self, "spec_json")
 
     @_builtins.property
     @pulumi.getter(name="authType")
     def auth_type(self) -> Optional[_builtins.str]:
+        """
+        `anonymous` (default) or `connection`. When `connection`, Foundry uses the project connection bound to the API host.
+        """
         return pulumi.get(self, "auth_type")
 
     @_builtins.property
     @pulumi.getter
     def description(self) -> Optional[_builtins.str]:
+        """
+        Human-readable description shown to the model.
+        """
         return pulumi.get(self, "description")
+
+    @_builtins.property
+    @pulumi.getter
+    def headers(self) -> Optional[Mapping[str, _builtins.str]]:
+        """
+        Optional HTTP headers Foundry sends on every outbound call to the API. Useful for upstreams that gate on a custom header outside the spec's `securitySchemes` (legacy APIs, dev/test stubs). Marked sensitive — values are redacted from plan / state output.
+        """
+        return pulumi.get(self, "headers")
+
+
+@pulumi.output_type
+class KnowledgeBaseKnowledgeSource(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str):
+        """
+        :param _builtins.str name: Knowledge source name (`azurefoundry_knowledge_source.X.name`).
+        """
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        """
+        Knowledge source name (`azurefoundry_knowledge_source.X.name`).
+        """
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class KnowledgeBaseModel(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "azureOpenAi":
+            suggest = "azure_open_ai"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in KnowledgeBaseModel. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        KnowledgeBaseModel.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        KnowledgeBaseModel.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 azure_open_ai: 'outputs.KnowledgeBaseModelAzureOpenAi'):
+        """
+        :param 'KnowledgeBaseModelAzureOpenAiArgs' azure_open_ai: Azure OpenAI deployment used for query planning.
+        """
+        pulumi.set(__self__, "azure_open_ai", azure_open_ai)
+
+    @_builtins.property
+    @pulumi.getter(name="azureOpenAi")
+    def azure_open_ai(self) -> 'outputs.KnowledgeBaseModelAzureOpenAi':
+        """
+        Azure OpenAI deployment used for query planning.
+        """
+        return pulumi.get(self, "azure_open_ai")
+
+
+@pulumi.output_type
+class KnowledgeBaseModelAzureOpenAi(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "deploymentId":
+            suggest = "deployment_id"
+        elif key == "resourceUri":
+            suggest = "resource_uri"
+        elif key == "apiKey":
+            suggest = "api_key"
+        elif key == "modelName":
+            suggest = "model_name"
+        elif key == "userAssignedIdentityId":
+            suggest = "user_assigned_identity_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in KnowledgeBaseModelAzureOpenAi. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        KnowledgeBaseModelAzureOpenAi.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        KnowledgeBaseModelAzureOpenAi.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 deployment_id: _builtins.str,
+                 resource_uri: _builtins.str,
+                 api_key: Optional[_builtins.str] = None,
+                 model_name: Optional[_builtins.str] = None,
+                 user_assigned_identity_id: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str deployment_id: Deployment name on the AOAI resource.
+        :param _builtins.str resource_uri: AOAI resource URI, e.g. `https://my-aoai.openai.azure.com/`.
+        :param _builtins.str api_key: AOAI API key for the deployment. Mutually exclusive with `user_assigned_identity_id`. Sensitive.
+        :param _builtins.str model_name: Underlying model name, e.g. `gpt-4o-mini` or `gpt-4.1-mini`.
+        :param _builtins.str user_assigned_identity_id: Full ARM ID of a user-assigned managed identity authorized on the AOAI resource. When unset and `api_key` is also unset, Search uses its own system-assigned managed identity.
+        """
+        pulumi.set(__self__, "deployment_id", deployment_id)
+        pulumi.set(__self__, "resource_uri", resource_uri)
+        if api_key is not None:
+            pulumi.set(__self__, "api_key", api_key)
+        if model_name is not None:
+            pulumi.set(__self__, "model_name", model_name)
+        if user_assigned_identity_id is not None:
+            pulumi.set(__self__, "user_assigned_identity_id", user_assigned_identity_id)
+
+    @_builtins.property
+    @pulumi.getter(name="deploymentId")
+    def deployment_id(self) -> _builtins.str:
+        """
+        Deployment name on the AOAI resource.
+        """
+        return pulumi.get(self, "deployment_id")
+
+    @_builtins.property
+    @pulumi.getter(name="resourceUri")
+    def resource_uri(self) -> _builtins.str:
+        """
+        AOAI resource URI, e.g. `https://my-aoai.openai.azure.com/`.
+        """
+        return pulumi.get(self, "resource_uri")
+
+    @_builtins.property
+    @pulumi.getter(name="apiKey")
+    def api_key(self) -> Optional[_builtins.str]:
+        """
+        AOAI API key for the deployment. Mutually exclusive with `user_assigned_identity_id`. Sensitive.
+        """
+        return pulumi.get(self, "api_key")
+
+    @_builtins.property
+    @pulumi.getter(name="modelName")
+    def model_name(self) -> Optional[_builtins.str]:
+        """
+        Underlying model name, e.g. `gpt-4o-mini` or `gpt-4.1-mini`.
+        """
+        return pulumi.get(self, "model_name")
+
+    @_builtins.property
+    @pulumi.getter(name="userAssignedIdentityId")
+    def user_assigned_identity_id(self) -> Optional[_builtins.str]:
+        """
+        Full ARM ID of a user-assigned managed identity authorized on the AOAI resource. When unset and `api_key` is also unset, Search uses its own system-assigned managed identity.
+        """
+        return pulumi.get(self, "user_assigned_identity_id")
+
+
+@pulumi.output_type
+class KnowledgeBaseRetrievalReasoningEffort(dict):
+    def __init__(__self__, *,
+                 kind: _builtins.str):
+        """
+        :param _builtins.str kind: `minimal`, `low`, or `medium`.
+        """
+        pulumi.set(__self__, "kind", kind)
+
+    @_builtins.property
+    @pulumi.getter
+    def kind(self) -> _builtins.str:
+        """
+        `minimal`, `low`, or `medium`.
+        """
+        return pulumi.get(self, "kind")
+
+
+@pulumi.output_type
+class KnowledgeSourceAzureBlob(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "connectionString":
+            suggest = "connection_string"
+        elif key == "containerName":
+            suggest = "container_name"
+        elif key == "folderPath":
+            suggest = "folder_path"
+        elif key == "ingestionParametersJson":
+            suggest = "ingestion_parameters_json"
+        elif key == "isAdlsGen2":
+            suggest = "is_adls_gen2"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in KnowledgeSourceAzureBlob. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        KnowledgeSourceAzureBlob.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        KnowledgeSourceAzureBlob.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 connection_string: _builtins.str,
+                 container_name: _builtins.str,
+                 folder_path: Optional[_builtins.str] = None,
+                 ingestion_parameters_json: Optional[_builtins.str] = None,
+                 is_adls_gen2: Optional[_builtins.bool] = None):
+        """
+        :param _builtins.str connection_string: Either a key-based connection string (`DefaultEndpointsProtocol=https;AccountName=…;AccountKey=…;EndpointSuffix=core.windows.net`) or a managed-identity ResourceId form (`ResourceId=/subscriptions/…/storageAccounts/<name>`). Treated as sensitive — never logged.
+        :param _builtins.str container_name: Blob container holding the corpus.
+        :param _builtins.str folder_path: Optional sub-path within the container.
+        :param _builtins.str ingestion_parameters_json: Optional `ingestionParameters` envelope as a JSON string. Use `jsonencode({...})` in HCL. Covers chunking, embedding model, schedule, and identity. The Search reference documents the full schema; we accept it as-is to track preview shape changes without a provider release. Pass `null` or an empty string to omit it.
+        :param _builtins.bool is_adls_gen2: Set `true` when the storage account is ADLS Gen2. Defaults to `false`.
+        """
+        pulumi.set(__self__, "connection_string", connection_string)
+        pulumi.set(__self__, "container_name", container_name)
+        if folder_path is not None:
+            pulumi.set(__self__, "folder_path", folder_path)
+        if ingestion_parameters_json is not None:
+            pulumi.set(__self__, "ingestion_parameters_json", ingestion_parameters_json)
+        if is_adls_gen2 is not None:
+            pulumi.set(__self__, "is_adls_gen2", is_adls_gen2)
+
+    @_builtins.property
+    @pulumi.getter(name="connectionString")
+    def connection_string(self) -> _builtins.str:
+        """
+        Either a key-based connection string (`DefaultEndpointsProtocol=https;AccountName=…;AccountKey=…;EndpointSuffix=core.windows.net`) or a managed-identity ResourceId form (`ResourceId=/subscriptions/…/storageAccounts/<name>`). Treated as sensitive — never logged.
+        """
+        return pulumi.get(self, "connection_string")
+
+    @_builtins.property
+    @pulumi.getter(name="containerName")
+    def container_name(self) -> _builtins.str:
+        """
+        Blob container holding the corpus.
+        """
+        return pulumi.get(self, "container_name")
+
+    @_builtins.property
+    @pulumi.getter(name="folderPath")
+    def folder_path(self) -> Optional[_builtins.str]:
+        """
+        Optional sub-path within the container.
+        """
+        return pulumi.get(self, "folder_path")
+
+    @_builtins.property
+    @pulumi.getter(name="ingestionParametersJson")
+    def ingestion_parameters_json(self) -> Optional[_builtins.str]:
+        """
+        Optional `ingestionParameters` envelope as a JSON string. Use `jsonencode({...})` in HCL. Covers chunking, embedding model, schedule, and identity. The Search reference documents the full schema; we accept it as-is to track preview shape changes without a provider release. Pass `null` or an empty string to omit it.
+        """
+        return pulumi.get(self, "ingestion_parameters_json")
+
+    @_builtins.property
+    @pulumi.getter(name="isAdlsGen2")
+    def is_adls_gen2(self) -> Optional[_builtins.bool]:
+        """
+        Set `true` when the storage account is ADLS Gen2. Defaults to `false`.
+        """
+        return pulumi.get(self, "is_adls_gen2")
+
+
+@pulumi.output_type
+class KnowledgeSourceSearchIndex(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "searchIndexName":
+            suggest = "search_index_name"
+        elif key == "searchFields":
+            suggest = "search_fields"
+        elif key == "semanticConfigurationName":
+            suggest = "semantic_configuration_name"
+        elif key == "sourceDataFields":
+            suggest = "source_data_fields"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in KnowledgeSourceSearchIndex. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        KnowledgeSourceSearchIndex.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        KnowledgeSourceSearchIndex.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 search_index_name: _builtins.str,
+                 search_fields: Optional[Sequence['outputs.KnowledgeSourceSearchIndexSearchField']] = None,
+                 semantic_configuration_name: Optional[_builtins.str] = None,
+                 source_data_fields: Optional[Sequence['outputs.KnowledgeSourceSearchIndexSourceDataField']] = None):
+        """
+        :param _builtins.str search_index_name: Name of the existing Search index this source wraps.
+        :param Sequence['KnowledgeSourceSearchIndexSearchFieldArgs'] search_fields: Restrict which fields the agentic retrieval engine searches on.
+        :param _builtins.str semantic_configuration_name: Optional semantic configuration override. Defaults to the index's default semantic config.
+        :param Sequence['KnowledgeSourceSearchIndexSourceDataFieldArgs'] source_data_fields: Additional fields returned in the retrieval response payload.
+        """
+        pulumi.set(__self__, "search_index_name", search_index_name)
+        if search_fields is not None:
+            pulumi.set(__self__, "search_fields", search_fields)
+        if semantic_configuration_name is not None:
+            pulumi.set(__self__, "semantic_configuration_name", semantic_configuration_name)
+        if source_data_fields is not None:
+            pulumi.set(__self__, "source_data_fields", source_data_fields)
+
+    @_builtins.property
+    @pulumi.getter(name="searchIndexName")
+    def search_index_name(self) -> _builtins.str:
+        """
+        Name of the existing Search index this source wraps.
+        """
+        return pulumi.get(self, "search_index_name")
+
+    @_builtins.property
+    @pulumi.getter(name="searchFields")
+    def search_fields(self) -> Optional[Sequence['outputs.KnowledgeSourceSearchIndexSearchField']]:
+        """
+        Restrict which fields the agentic retrieval engine searches on.
+        """
+        return pulumi.get(self, "search_fields")
+
+    @_builtins.property
+    @pulumi.getter(name="semanticConfigurationName")
+    def semantic_configuration_name(self) -> Optional[_builtins.str]:
+        """
+        Optional semantic configuration override. Defaults to the index's default semantic config.
+        """
+        return pulumi.get(self, "semantic_configuration_name")
+
+    @_builtins.property
+    @pulumi.getter(name="sourceDataFields")
+    def source_data_fields(self) -> Optional[Sequence['outputs.KnowledgeSourceSearchIndexSourceDataField']]:
+        """
+        Additional fields returned in the retrieval response payload.
+        """
+        return pulumi.get(self, "source_data_fields")
+
+
+@pulumi.output_type
+class KnowledgeSourceSearchIndexSearchField(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str):
+        """
+        :param _builtins.str name: Index field name.
+        """
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        """
+        Index field name.
+        """
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class KnowledgeSourceSearchIndexSourceDataField(dict):
+    def __init__(__self__, *,
+                 name: _builtins.str):
+        """
+        :param _builtins.str name: Index field name.
+        """
+        pulumi.set(__self__, "name", name)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        """
+        Index field name.
+        """
+        return pulumi.get(self, "name")
+
+
+@pulumi.output_type
+class ProjectIndexAzureSearch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "connectionName":
+            suggest = "connection_name"
+        elif key == "indexName":
+            suggest = "index_name"
+        elif key == "fieldMapping":
+            suggest = "field_mapping"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ProjectIndexAzureSearch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ProjectIndexAzureSearch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ProjectIndexAzureSearch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 connection_name: _builtins.str,
+                 index_name: _builtins.str,
+                 field_mapping: Optional['outputs.ProjectIndexAzureSearchFieldMapping'] = None):
+        """
+        :param _builtins.str connection_name: Project connection of category `CognitiveSearch` that points at the underlying Search service. Pass the connection's *name*, not its full ARM ID — Foundry resolves it within the project scope.
+        :param _builtins.str index_name: Name of the existing index on the Search service. The provider does not create or populate the index itself — use `azurerm_search_index` upstream.
+        :param 'ProjectIndexAzureSearchFieldMappingArgs' field_mapping: Optional column-rename / role-assignment envelope. Leave unset to use the index's own schema.
+        """
+        pulumi.set(__self__, "connection_name", connection_name)
+        pulumi.set(__self__, "index_name", index_name)
+        if field_mapping is not None:
+            pulumi.set(__self__, "field_mapping", field_mapping)
+
+    @_builtins.property
+    @pulumi.getter(name="connectionName")
+    def connection_name(self) -> _builtins.str:
+        """
+        Project connection of category `CognitiveSearch` that points at the underlying Search service. Pass the connection's *name*, not its full ARM ID — Foundry resolves it within the project scope.
+        """
+        return pulumi.get(self, "connection_name")
+
+    @_builtins.property
+    @pulumi.getter(name="indexName")
+    def index_name(self) -> _builtins.str:
+        """
+        Name of the existing index on the Search service. The provider does not create or populate the index itself — use `azurerm_search_index` upstream.
+        """
+        return pulumi.get(self, "index_name")
+
+    @_builtins.property
+    @pulumi.getter(name="fieldMapping")
+    def field_mapping(self) -> Optional['outputs.ProjectIndexAzureSearchFieldMapping']:
+        """
+        Optional column-rename / role-assignment envelope. Leave unset to use the index's own schema.
+        """
+        return pulumi.get(self, "field_mapping")
+
+
+@pulumi.output_type
+class ProjectIndexAzureSearchFieldMapping(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "contentFields":
+            suggest = "content_fields"
+        elif key == "filepathField":
+            suggest = "filepath_field"
+        elif key == "metadataFields":
+            suggest = "metadata_fields"
+        elif key == "titleField":
+            suggest = "title_field"
+        elif key == "urlField":
+            suggest = "url_field"
+        elif key == "vectorFields":
+            suggest = "vector_fields"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ProjectIndexAzureSearchFieldMapping. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ProjectIndexAzureSearchFieldMapping.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ProjectIndexAzureSearchFieldMapping.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 content_fields: Optional[Sequence[_builtins.str]] = None,
+                 filepath_field: Optional[_builtins.str] = None,
+                 metadata_fields: Optional[Sequence[_builtins.str]] = None,
+                 title_field: Optional[_builtins.str] = None,
+                 url_field: Optional[_builtins.str] = None,
+                 vector_fields: Optional[Sequence[_builtins.str]] = None):
+        """
+        :param Sequence[_builtins.str] content_fields: Fields whose textual content the agent retrieves.
+        :param _builtins.str filepath_field: Field carrying the source file path / blob URL.
+        :param Sequence[_builtins.str] metadata_fields: Additional fields surfaced as retrieval metadata.
+        :param _builtins.str title_field: Field carrying the human-readable title.
+        :param _builtins.str url_field: Field carrying the canonical source URL for citations.
+        :param Sequence[_builtins.str] vector_fields: Fields holding embedding vectors used for vector / hybrid search.
+        """
+        if content_fields is not None:
+            pulumi.set(__self__, "content_fields", content_fields)
+        if filepath_field is not None:
+            pulumi.set(__self__, "filepath_field", filepath_field)
+        if metadata_fields is not None:
+            pulumi.set(__self__, "metadata_fields", metadata_fields)
+        if title_field is not None:
+            pulumi.set(__self__, "title_field", title_field)
+        if url_field is not None:
+            pulumi.set(__self__, "url_field", url_field)
+        if vector_fields is not None:
+            pulumi.set(__self__, "vector_fields", vector_fields)
+
+    @_builtins.property
+    @pulumi.getter(name="contentFields")
+    def content_fields(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Fields whose textual content the agent retrieves.
+        """
+        return pulumi.get(self, "content_fields")
+
+    @_builtins.property
+    @pulumi.getter(name="filepathField")
+    def filepath_field(self) -> Optional[_builtins.str]:
+        """
+        Field carrying the source file path / blob URL.
+        """
+        return pulumi.get(self, "filepath_field")
+
+    @_builtins.property
+    @pulumi.getter(name="metadataFields")
+    def metadata_fields(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Additional fields surfaced as retrieval metadata.
+        """
+        return pulumi.get(self, "metadata_fields")
+
+    @_builtins.property
+    @pulumi.getter(name="titleField")
+    def title_field(self) -> Optional[_builtins.str]:
+        """
+        Field carrying the human-readable title.
+        """
+        return pulumi.get(self, "title_field")
+
+    @_builtins.property
+    @pulumi.getter(name="urlField")
+    def url_field(self) -> Optional[_builtins.str]:
+        """
+        Field carrying the canonical source URL for citations.
+        """
+        return pulumi.get(self, "url_field")
+
+    @_builtins.property
+    @pulumi.getter(name="vectorFields")
+    def vector_fields(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Fields holding embedding vectors used for vector / hybrid search.
+        """
+        return pulumi.get(self, "vector_fields")
+
+
+@pulumi.output_type
+class ToolboxV2Tool(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "azureAiSearch":
+            suggest = "azure_ai_search"
+        elif key == "bingGrounding":
+            suggest = "bing_grounding"
+        elif key == "codeInterpreter":
+            suggest = "code_interpreter"
+        elif key == "maxNumResults":
+            suggest = "max_num_results"
+        elif key == "memorySearch":
+            suggest = "memory_search"
+        elif key == "vectorStoreIds":
+            suggest = "vector_store_ids"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2Tool. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2Tool.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2Tool.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 type: _builtins.str,
+                 azure_ai_search: Optional['outputs.ToolboxV2ToolAzureAiSearch'] = None,
+                 bing_grounding: Optional['outputs.ToolboxV2ToolBingGrounding'] = None,
+                 code_interpreter: Optional['outputs.ToolboxV2ToolCodeInterpreter'] = None,
+                 function: Optional['outputs.ToolboxV2ToolFunction'] = None,
+                 max_num_results: Optional[_builtins.float] = None,
+                 mcp: Optional['outputs.ToolboxV2ToolMcp'] = None,
+                 memory_search: Optional['outputs.ToolboxV2ToolMemorySearch'] = None,
+                 openapi: Optional['outputs.ToolboxV2ToolOpenapi'] = None,
+                 vector_store_ids: Optional[Sequence[_builtins.str]] = None):
+        """
+        :param _builtins.str type: Tool type. See `azurefoundry_agent_v2.tools[*].type` for the full list of supported variants.
+        :param 'ToolboxV2ToolAzureAiSearchArgs' azure_ai_search: Azure AI Search retrieval. Used when `type = "azure_ai_search"`.
+        :param 'ToolboxV2ToolBingGroundingArgs' bing_grounding: Bing Search v7 grounding via a project connection. Used when `type = "bing_grounding"`.
+        :param 'ToolboxV2ToolCodeInterpreterArgs' code_interpreter: Sandboxed Python execution. Used when `type = "code_interpreter"`.
+        :param 'ToolboxV2ToolFunctionArgs' function: OpenAI-style function calling. Used when `type = "function"`.
+        :param _builtins.float max_num_results: Maximum search hits returned per query. Used when `type = "file_search"`.
+        :param 'ToolboxV2ToolMcpArgs' mcp: Model Context Protocol server. Used when `type = "mcp"`. Most common toolbox variant — pair with a `RemoteTool`-category project connection for authenticated upstreams.
+        :param 'ToolboxV2ToolMemorySearchArgs' memory_search: Attach a Foundry Memory store (preview). Used when `type = "memory_search"`.
+        :param 'ToolboxV2ToolOpenapiArgs' openapi: OpenAPI spec inlined as a tool. Used when `type = "openapi"`.
+        :param Sequence[_builtins.str] vector_store_ids: Vector store IDs to search. Used when `type = "file_search"`.
+        """
+        pulumi.set(__self__, "type", type)
+        if azure_ai_search is not None:
+            pulumi.set(__self__, "azure_ai_search", azure_ai_search)
+        if bing_grounding is not None:
+            pulumi.set(__self__, "bing_grounding", bing_grounding)
+        if code_interpreter is not None:
+            pulumi.set(__self__, "code_interpreter", code_interpreter)
+        if function is not None:
+            pulumi.set(__self__, "function", function)
+        if max_num_results is not None:
+            pulumi.set(__self__, "max_num_results", max_num_results)
+        if mcp is not None:
+            pulumi.set(__self__, "mcp", mcp)
+        if memory_search is not None:
+            pulumi.set(__self__, "memory_search", memory_search)
+        if openapi is not None:
+            pulumi.set(__self__, "openapi", openapi)
+        if vector_store_ids is not None:
+            pulumi.set(__self__, "vector_store_ids", vector_store_ids)
+
+    @_builtins.property
+    @pulumi.getter
+    def type(self) -> _builtins.str:
+        """
+        Tool type. See `azurefoundry_agent_v2.tools[*].type` for the full list of supported variants.
+        """
+        return pulumi.get(self, "type")
+
+    @_builtins.property
+    @pulumi.getter(name="azureAiSearch")
+    def azure_ai_search(self) -> Optional['outputs.ToolboxV2ToolAzureAiSearch']:
+        """
+        Azure AI Search retrieval. Used when `type = "azure_ai_search"`.
+        """
+        return pulumi.get(self, "azure_ai_search")
+
+    @_builtins.property
+    @pulumi.getter(name="bingGrounding")
+    def bing_grounding(self) -> Optional['outputs.ToolboxV2ToolBingGrounding']:
+        """
+        Bing Search v7 grounding via a project connection. Used when `type = "bing_grounding"`.
+        """
+        return pulumi.get(self, "bing_grounding")
+
+    @_builtins.property
+    @pulumi.getter(name="codeInterpreter")
+    def code_interpreter(self) -> Optional['outputs.ToolboxV2ToolCodeInterpreter']:
+        """
+        Sandboxed Python execution. Used when `type = "code_interpreter"`.
+        """
+        return pulumi.get(self, "code_interpreter")
+
+    @_builtins.property
+    @pulumi.getter
+    def function(self) -> Optional['outputs.ToolboxV2ToolFunction']:
+        """
+        OpenAI-style function calling. Used when `type = "function"`.
+        """
+        return pulumi.get(self, "function")
+
+    @_builtins.property
+    @pulumi.getter(name="maxNumResults")
+    def max_num_results(self) -> Optional[_builtins.float]:
+        """
+        Maximum search hits returned per query. Used when `type = "file_search"`.
+        """
+        return pulumi.get(self, "max_num_results")
+
+    @_builtins.property
+    @pulumi.getter
+    def mcp(self) -> Optional['outputs.ToolboxV2ToolMcp']:
+        """
+        Model Context Protocol server. Used when `type = "mcp"`. Most common toolbox variant — pair with a `RemoteTool`-category project connection for authenticated upstreams.
+        """
+        return pulumi.get(self, "mcp")
+
+    @_builtins.property
+    @pulumi.getter(name="memorySearch")
+    def memory_search(self) -> Optional['outputs.ToolboxV2ToolMemorySearch']:
+        """
+        Attach a Foundry Memory store (preview). Used when `type = "memory_search"`.
+        """
+        return pulumi.get(self, "memory_search")
+
+    @_builtins.property
+    @pulumi.getter
+    def openapi(self) -> Optional['outputs.ToolboxV2ToolOpenapi']:
+        """
+        OpenAPI spec inlined as a tool. Used when `type = "openapi"`.
+        """
+        return pulumi.get(self, "openapi")
+
+    @_builtins.property
+    @pulumi.getter(name="vectorStoreIds")
+    def vector_store_ids(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Vector store IDs to search. Used when `type = "file_search"`.
+        """
+        return pulumi.get(self, "vector_store_ids")
+
+
+@pulumi.output_type
+class ToolboxV2ToolAzureAiSearch(dict):
+    def __init__(__self__, *,
+                 indexes: Sequence['outputs.ToolboxV2ToolAzureAiSearchIndex']):
+        """
+        :param Sequence['ToolboxV2ToolAzureAiSearchIndexArgs'] indexes: Indexes to query.
+        """
+        pulumi.set(__self__, "indexes", indexes)
+
+    @_builtins.property
+    @pulumi.getter
+    def indexes(self) -> Sequence['outputs.ToolboxV2ToolAzureAiSearchIndex']:
+        """
+        Indexes to query.
+        """
+        return pulumi.get(self, "indexes")
+
+
+@pulumi.output_type
+class ToolboxV2ToolAzureAiSearchIndex(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "indexName":
+            suggest = "index_name"
+        elif key == "projectConnectionId":
+            suggest = "project_connection_id"
+        elif key == "queryType":
+            suggest = "query_type"
+        elif key == "topK":
+            suggest = "top_k"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolAzureAiSearchIndex. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolAzureAiSearchIndex.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolAzureAiSearchIndex.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 index_name: _builtins.str,
+                 project_connection_id: _builtins.str,
+                 query_type: Optional[_builtins.str] = None,
+                 top_k: Optional[_builtins.float] = None):
+        """
+        :param _builtins.str index_name: Name of the index within the search account.
+        :param _builtins.str project_connection_id: Project connection ID for the Azure AI Search account.
+        :param _builtins.str query_type: `simple`, `semantic`, `vector`, `vector_simple_hybrid`, or `vector_semantic_hybrid`.
+        :param _builtins.float top_k: Maximum hits returned per query.
+        """
+        pulumi.set(__self__, "index_name", index_name)
+        pulumi.set(__self__, "project_connection_id", project_connection_id)
+        if query_type is not None:
+            pulumi.set(__self__, "query_type", query_type)
+        if top_k is not None:
+            pulumi.set(__self__, "top_k", top_k)
+
+    @_builtins.property
+    @pulumi.getter(name="indexName")
+    def index_name(self) -> _builtins.str:
+        """
+        Name of the index within the search account.
+        """
+        return pulumi.get(self, "index_name")
+
+    @_builtins.property
+    @pulumi.getter(name="projectConnectionId")
+    def project_connection_id(self) -> _builtins.str:
+        """
+        Project connection ID for the Azure AI Search account.
+        """
+        return pulumi.get(self, "project_connection_id")
+
+    @_builtins.property
+    @pulumi.getter(name="queryType")
+    def query_type(self) -> Optional[_builtins.str]:
+        """
+        `simple`, `semantic`, `vector`, `vector_simple_hybrid`, or `vector_semantic_hybrid`.
+        """
+        return pulumi.get(self, "query_type")
+
+    @_builtins.property
+    @pulumi.getter(name="topK")
+    def top_k(self) -> Optional[_builtins.float]:
+        """
+        Maximum hits returned per query.
+        """
+        return pulumi.get(self, "top_k")
+
+
+@pulumi.output_type
+class ToolboxV2ToolBingGrounding(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "connectionId":
+            suggest = "connection_id"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolBingGrounding. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolBingGrounding.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolBingGrounding.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 connection_id: _builtins.str):
+        """
+        :param _builtins.str connection_id: Project connection ID bound to the Bing Search resource.
+        """
+        pulumi.set(__self__, "connection_id", connection_id)
+
+    @_builtins.property
+    @pulumi.getter(name="connectionId")
+    def connection_id(self) -> _builtins.str:
+        """
+        Project connection ID bound to the Bing Search resource.
+        """
+        return pulumi.get(self, "connection_id")
+
+
+@pulumi.output_type
+class ToolboxV2ToolCodeInterpreter(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "fileIds":
+            suggest = "file_ids"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolCodeInterpreter. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolCodeInterpreter.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolCodeInterpreter.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 file_ids: Optional[Sequence[_builtins.str]] = None):
+        """
+        :param Sequence[_builtins.str] file_ids: File IDs available to the code interpreter sandbox.
+        """
+        if file_ids is not None:
+            pulumi.set(__self__, "file_ids", file_ids)
+
+    @_builtins.property
+    @pulumi.getter(name="fileIds")
+    def file_ids(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        File IDs available to the code interpreter sandbox.
+        """
+        return pulumi.get(self, "file_ids")
+
+
+@pulumi.output_type
+class ToolboxV2ToolFunction(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "parametersJson":
+            suggest = "parameters_json"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolFunction. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolFunction.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolFunction.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 description: Optional[_builtins.str] = None,
+                 parameters_json: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str name: Function name the model will call.
+        :param _builtins.str description: Human-readable description shown to the model.
+        :param _builtins.str parameters_json: JSON Schema (as a string) for the function's parameters.
+        """
+        pulumi.set(__self__, "name", name)
+        if description is not None:
+            pulumi.set(__self__, "description", description)
+        if parameters_json is not None:
+            pulumi.set(__self__, "parameters_json", parameters_json)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        """
+        Function name the model will call.
+        """
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter
+    def description(self) -> Optional[_builtins.str]:
+        """
+        Human-readable description shown to the model.
+        """
+        return pulumi.get(self, "description")
+
+    @_builtins.property
+    @pulumi.getter(name="parametersJson")
+    def parameters_json(self) -> Optional[_builtins.str]:
+        """
+        JSON Schema (as a string) for the function's parameters.
+        """
+        return pulumi.get(self, "parameters_json")
+
+
+@pulumi.output_type
+class ToolboxV2ToolMcp(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "serverLabel":
+            suggest = "server_label"
+        elif key == "serverUrl":
+            suggest = "server_url"
+        elif key == "allowedTools":
+            suggest = "allowed_tools"
+        elif key == "projectConnectionId":
+            suggest = "project_connection_id"
+        elif key == "requireApproval":
+            suggest = "require_approval"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolMcp. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolMcp.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolMcp.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 server_label: _builtins.str,
+                 server_url: _builtins.str,
+                 allowed_tools: Optional[Sequence[_builtins.str]] = None,
+                 headers: Optional[Mapping[str, _builtins.str]] = None,
+                 project_connection_id: Optional[_builtins.str] = None,
+                 require_approval: Optional[_builtins.str] = None):
+        """
+        :param _builtins.str server_label: Display label for the MCP server in tool-call traces.
+        :param _builtins.str server_url: URL of the MCP server. Must be reachable from Foundry's egress.
+        :param Sequence[_builtins.str] allowed_tools: Optional allow-list of MCP tool names. Empty means all advertised tools are available. Useful when fronting a server that exposes more than the toolbox should publish — e.g. `["knowledge_base_retrieve"]` for a Foundry IQ KB.
+        :param Mapping[str, _builtins.str] headers: Optional HTTP headers Foundry sends on every MCP request. Common uses: `x-ms-query-source-authorization` for remote-SharePoint knowledge sources nested behind this toolbox tool, or per-tool bearer tokens for upstreams outside the project-connection auth flow. Marked sensitive — values are redacted from plan / state output.
+        :param _builtins.str project_connection_id: Project connection ID used to authenticate to the MCP server.
+        :param _builtins.str require_approval: `always`, `never`, or omitted (Foundry default).
+        """
+        pulumi.set(__self__, "server_label", server_label)
+        pulumi.set(__self__, "server_url", server_url)
+        if allowed_tools is not None:
+            pulumi.set(__self__, "allowed_tools", allowed_tools)
+        if headers is not None:
+            pulumi.set(__self__, "headers", headers)
+        if project_connection_id is not None:
+            pulumi.set(__self__, "project_connection_id", project_connection_id)
+        if require_approval is not None:
+            pulumi.set(__self__, "require_approval", require_approval)
+
+    @_builtins.property
+    @pulumi.getter(name="serverLabel")
+    def server_label(self) -> _builtins.str:
+        """
+        Display label for the MCP server in tool-call traces.
+        """
+        return pulumi.get(self, "server_label")
+
+    @_builtins.property
+    @pulumi.getter(name="serverUrl")
+    def server_url(self) -> _builtins.str:
+        """
+        URL of the MCP server. Must be reachable from Foundry's egress.
+        """
+        return pulumi.get(self, "server_url")
+
+    @_builtins.property
+    @pulumi.getter(name="allowedTools")
+    def allowed_tools(self) -> Optional[Sequence[_builtins.str]]:
+        """
+        Optional allow-list of MCP tool names. Empty means all advertised tools are available. Useful when fronting a server that exposes more than the toolbox should publish — e.g. `["knowledge_base_retrieve"]` for a Foundry IQ KB.
+        """
+        return pulumi.get(self, "allowed_tools")
+
+    @_builtins.property
+    @pulumi.getter
+    def headers(self) -> Optional[Mapping[str, _builtins.str]]:
+        """
+        Optional HTTP headers Foundry sends on every MCP request. Common uses: `x-ms-query-source-authorization` for remote-SharePoint knowledge sources nested behind this toolbox tool, or per-tool bearer tokens for upstreams outside the project-connection auth flow. Marked sensitive — values are redacted from plan / state output.
+        """
+        return pulumi.get(self, "headers")
+
+    @_builtins.property
+    @pulumi.getter(name="projectConnectionId")
+    def project_connection_id(self) -> Optional[_builtins.str]:
+        """
+        Project connection ID used to authenticate to the MCP server.
+        """
+        return pulumi.get(self, "project_connection_id")
+
+    @_builtins.property
+    @pulumi.getter(name="requireApproval")
+    def require_approval(self) -> Optional[_builtins.str]:
+        """
+        `always`, `never`, or omitted (Foundry default).
+        """
+        return pulumi.get(self, "require_approval")
+
+
+@pulumi.output_type
+class ToolboxV2ToolMemorySearch(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "memoryStoreName":
+            suggest = "memory_store_name"
+        elif key == "updateDelay":
+            suggest = "update_delay"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolMemorySearch. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolMemorySearch.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolMemorySearch.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 memory_store_name: _builtins.str,
+                 scope: Optional[_builtins.str] = None,
+                 update_delay: Optional[_builtins.float] = None):
+        """
+        :param _builtins.str memory_store_name: Name of the `azurefoundry.MemoryStoreV2` to attach.
+        :param _builtins.str scope: Memory scope expression.
+        :param _builtins.float update_delay: Seconds of inactivity before extracted memories are written back.
+        """
+        pulumi.set(__self__, "memory_store_name", memory_store_name)
+        if scope is not None:
+            pulumi.set(__self__, "scope", scope)
+        if update_delay is not None:
+            pulumi.set(__self__, "update_delay", update_delay)
+
+    @_builtins.property
+    @pulumi.getter(name="memoryStoreName")
+    def memory_store_name(self) -> _builtins.str:
+        """
+        Name of the `azurefoundry.MemoryStoreV2` to attach.
+        """
+        return pulumi.get(self, "memory_store_name")
+
+    @_builtins.property
+    @pulumi.getter
+    def scope(self) -> Optional[_builtins.str]:
+        """
+        Memory scope expression.
+        """
+        return pulumi.get(self, "scope")
+
+    @_builtins.property
+    @pulumi.getter(name="updateDelay")
+    def update_delay(self) -> Optional[_builtins.float]:
+        """
+        Seconds of inactivity before extracted memories are written back.
+        """
+        return pulumi.get(self, "update_delay")
+
+
+@pulumi.output_type
+class ToolboxV2ToolOpenapi(dict):
+    @staticmethod
+    def __key_warning(key: str):
+        suggest = None
+        if key == "specJson":
+            suggest = "spec_json"
+        elif key == "authType":
+            suggest = "auth_type"
+
+        if suggest:
+            pulumi.log.warn(f"Key '{key}' not found in ToolboxV2ToolOpenapi. Access the value via the '{suggest}' property getter instead.")
+
+    def __getitem__(self, key: str) -> Any:
+        ToolboxV2ToolOpenapi.__key_warning(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default = None) -> Any:
+        ToolboxV2ToolOpenapi.__key_warning(key)
+        return super().get(key, default)
+
+    def __init__(__self__, *,
+                 name: _builtins.str,
+                 spec_json: _builtins.str,
+                 auth_type: Optional[_builtins.str] = None,
+                 description: Optional[_builtins.str] = None,
+                 headers: Optional[Mapping[str, _builtins.str]] = None):
+        """
+        :param _builtins.str name: Tool name surfaced to the model.
+        :param _builtins.str spec_json: OpenAPI 3.x spec serialized as a JSON string.
+        :param _builtins.str auth_type: `anonymous` (default) or `connection`.
+        :param _builtins.str description: Human-readable description shown to the model.
+        :param Mapping[str, _builtins.str] headers: Optional HTTP headers Foundry sends on every outbound call. Useful for upstreams that gate on a custom header outside the spec's `securitySchemes`. Marked sensitive — values are redacted from plan / state output.
+        """
+        pulumi.set(__self__, "name", name)
+        pulumi.set(__self__, "spec_json", spec_json)
+        if auth_type is not None:
+            pulumi.set(__self__, "auth_type", auth_type)
+        if description is not None:
+            pulumi.set(__self__, "description", description)
+        if headers is not None:
+            pulumi.set(__self__, "headers", headers)
+
+    @_builtins.property
+    @pulumi.getter
+    def name(self) -> _builtins.str:
+        """
+        Tool name surfaced to the model.
+        """
+        return pulumi.get(self, "name")
+
+    @_builtins.property
+    @pulumi.getter(name="specJson")
+    def spec_json(self) -> _builtins.str:
+        """
+        OpenAPI 3.x spec serialized as a JSON string.
+        """
+        return pulumi.get(self, "spec_json")
+
+    @_builtins.property
+    @pulumi.getter(name="authType")
+    def auth_type(self) -> Optional[_builtins.str]:
+        """
+        `anonymous` (default) or `connection`.
+        """
+        return pulumi.get(self, "auth_type")
+
+    @_builtins.property
+    @pulumi.getter
+    def description(self) -> Optional[_builtins.str]:
+        """
+        Human-readable description shown to the model.
+        """
+        return pulumi.get(self, "description")
+
+    @_builtins.property
+    @pulumi.getter
+    def headers(self) -> Optional[Mapping[str, _builtins.str]]:
+        """
+        Optional HTTP headers Foundry sends on every outbound call. Useful for upstreams that gate on a custom header outside the spec's `securitySchemes`. Marked sensitive — values are redacted from plan / state output.
+        """
+        return pulumi.get(self, "headers")
 
 

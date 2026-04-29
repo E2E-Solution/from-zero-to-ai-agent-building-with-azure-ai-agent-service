@@ -7,6 +7,8 @@ dependencies = [
     "pulumi>=3.231.0,<4.0.0",
     "pulumi-azure-native>=3.16.0,<4.0.0",
     "pulumi-azurefoundry",
+    "pulumi-docker>=5.0.0",
+    "pulumi-docker-build>=0.0.15",
 ]
 
 [tool.uv.sources]

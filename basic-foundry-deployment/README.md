@@ -1,146 +1,94 @@
-# Stage 2 — Declarative Foundry `prompt` agents
+# Stage 2 — Single hosted MAF agent on Foundry, with content-safety guardrails
 
-Two specialised fraud agents, both declarative `prompt` kind, consolidated
-under one AgentApplication. This is the "fraud operations suite" you'd run in
-production: one agent triages, another second-opinions blocks before they
-hit the customer. Foundry runs the orchestration loop; we only ship
-instructions, function-tool schemas, and a shared vector store of fraud-policy
-markdown docs.
-
-Mirrors the AWS talk's `basic-bedrock-deployment/`. Where Bedrock uses
-Guardrails + a containerised agent runtime, Foundry gives us declarative
-agent definitions plus an RAI policy pinned to the `gpt-4o-mini` deployment
-plus an `AgentApplication` wrapper that's Foundry's answer to "stable
-versioned endpoint with traffic routing."
-
-## The two agents
-
-| Agent | Role | Tools |
-|---|---|---|
-| `fraud-detection-agent` | Triage incoming transaction alerts. Decides BLOCK or ALLOW. | `block_credit_card(user_id, reason)` + `file_search` |
-| `fraud-review-agent` | Second-opinion a block before it reaches the customer. Decides KEEP BLOCK or ESCALATE. | `escalate_to_supervisor(ticket_id, summary)` + `file_search` |
-
-Both share the same `fraud-policies` vector store and the same `gpt-4o-mini`
-deployment.
-
-## Control plane vs data plane — the key mental model for this talk
-
-Azure Foundry is two APIs sitting on the same Resource Provider
-(`Microsoft.CognitiveServices`). Half the Stage 2 resources are on one side,
-half on the other. Every debugging surprise in this stack reduces to "you
-were on the wrong plane for what you were trying to do."
+The same fraud-detection agent from Stage 1 — same `agent.py`, same `tools.py`,
+same `main.py` (the `ResponsesHostServer` entry) — packaged as a container
+image and deployed to Foundry as a **`kind=hosted` AgentV2**. Foundry
+provisions the runtime sandbox, mints a dedicated Entra agent identity,
+and exposes a per-agent Responses endpoint:
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│  CONTROL PLANE — ARM / Azure Resource Manager                       │
-│  Endpoint:   https://management.azure.com/                          │
-│  Called by:  az cli, Pulumi azure-native, Bicep, Terraform          │
-│  Concerns:   provisioning, SKU, RBAC, networking, billing           │
-│                                                                     │
-│  Resources:                                                         │
-│    Microsoft.CognitiveServices/accounts                   (Account) │
-│    …/accounts/deployments                            (gpt-4o-mini)  │
-│    …/accounts/raiPolicies                            (RAI policy)   │
-│    …/accounts/projects                                   (Project)  │
-│    …/accounts/projects/agents/applications     (AgentApplication)   │
-│    Microsoft.Authorization/roleAssignments                 (RBAC)   │
-└─────────────────────────────────────────────────────────────────────┘
-                                │
-                   account.custom_subdomain_name
-                                ↓
-┌─────────────────────────────────────────────────────────────────────┐
-│  DATA PLANE — Foundry Project API                                   │
-│  Endpoint:   https://<subdomain>.services.ai.azure.com/api/         │
-│                       projects/<project>/…                          │
-│  Called by:  OpenAI Responses API, bridged dirien/azurefoundry      │
-│              TF provider, azure-ai-projects SDK                     │
-│  Concerns:   inference, content (files, vector stores, agents)      │
-│                                                                     │
-│  Resources (no ARM shape — data-plane objects):                     │
-│    /files/…                                                 (File)  │
-│    /vector_stores/…                                 (VectorStore)   │
-│    /agents/…                                            (AgentV2)   │
-│    /responses (POST)                           (Responses API run)  │
-└─────────────────────────────────────────────────────────────────────┘
+POST https://<account>.services.ai.azure.com/api/projects/<project>
+     /agents/fraud-detection-agent/endpoint/protocols/openai/v1/responses
 ```
 
-**What this means concretely in our Pulumi program:**
+This mirrors the AWS companion talk's
+[`basic-bedrock-deployment/`](https://github.com/dirien/from-works-on-my-machine-to-production-ready-ai-agents-with-amazon-bedrock-agent-core)
+where Stage 2 deploys a containerised agent to **Bedrock AgentCore** and adds
+**Bedrock Guardrails**. On Azure, the AgentCore equivalent is the Foundry
+**hosted-agent runtime**, and the Bedrock-Guardrails equivalent is an
+**Azure AI Content Safety RAI policy** pinned to the model deployment.
 
-| Resource | Plane | Provider we used |
+## What's new vs Stage 1
+
+| | Stage 1 (`local-prototype/`) | Stage 2 (this) |
 |---|---|---|
-| `ResourceGroup` | control | `pulumi-azure-native` |
-| `cognitiveservices.Account` | control | `pulumi-azure-native` |
-| `cognitiveservices.Deployment` (gpt-4o-mini) | control | `pulumi-azure-native` |
-| `cognitiveservices.RaiPolicy` | control | `pulumi-azure-native` |
-| `cognitiveservices.Project` | control | `pulumi-azure-native` |
-| `authorization.RoleAssignment` | control | `pulumi-azure-native` |
-| `cognitiveservices.AgentApplication` | control | `pulumi-azure-native` |
-| `azurefoundry.FileV2` | **data** | bridged `dirien/azurefoundry` TF provider |
-| `azurefoundry.VectorStoreV2` | **data** | bridged `dirien/azurefoundry` TF provider |
-| `azurefoundry.AgentV2` | **data** | bridged `dirien/azurefoundry` TF provider |
+| Where the container runs | Your laptop, port 8088 | Foundry hosted-agent runtime |
+| Model | Foundry Local `qwen2.5-7b` | Cloud `gpt-4o-mini` |
+| Chat client construction | `OpenAIChatCompletionClient` (Foundry Local) | `FoundryChatClient` (`DefaultAzureCredential`) |
+| How `agent.py` chooses | `FOUNDRY_PROJECT_ENDPOINT` env-var probe (auto-detect) | same code, opposite branch |
+| Identity | None | Foundry-minted Entra SP per agent |
+| Image registry | n/a | Azure Container Registry (Basic) |
+| Safety | System prompt only | System prompt + **RAI policy** (HIGH content filters + Jailbreak / Indirect-Attack blocks + Protected-Material blocks) |
+| IaC | None | Pulumi (`azure-native` + `pulumi-docker-build` + bridged `dirien/azurefoundry`) |
 
-Two providers, two APIs, one IaC program. That's the whole point of having
-the bridged Foundry provider — **`pulumi-azure-native` has no native coverage
-of the data-plane resources** because they aren't ARM shapes. They're REST
-objects that live inside a Foundry project.
-
-### Why this matters for the talk
-
-1. **RBAC is control-plane, but it gates the data plane.** A role assignment
-   on the Account (`Cognitive Services User`, `Azure AI User`) is created
-   instantly, but the Foundry data plane's access-check cache takes 10–30
-   minutes to see it. Symptom: Pulumi succeeds creating role assignments,
-   then immediately fails on `FileV2` upload with 404 "project does not
-   exist" or `401`. See `CLAUDE.md` gotcha #3.
-
-2. **Endpoints are different.** `account.endpoint` gives you
-   `https://<subdomain>.cognitiveservices.azure.com/` (control). The
-   Foundry data-plane URL you need for the bridged provider is
-   `https://<subdomain>.services.ai.azure.com/api/projects/<project>`. Only
-   the latter works for files / vector stores / agents.
-
-3. **AgentApplication vs AgentV2.** The **AgentV2** (data plane) is the
-   actual agent — instructions, model, tools. The **AgentApplication**
-   (control plane) is a management wrapper that bundles one or more AgentV2s
-   with a stable `base_url`, an `authorization_policy`, a
-   `traffic_routing_policy`, and a `default_instance_identity`. In this
-   stack the AgentApplication consolidates both agents under one "Fraud
-   Operations" product name in the Foundry portal. **The Responses API
-   targets the data-plane AgentV2 name directly** via
-   `agent_reference.name` — the AgentApplication is reached through its own
-   `base_url` (the production front door).
-
-4. **Region constraints hit the data plane.** `westeurope` has ARM-plane
-   Foundry accounts but no Responses API / vector stores yet — Stage 2 runs
-   in `swedencentral` because that's the nearest region where the data
-   plane is light up. See `CLAUDE.md` gotcha #9.
+The container code is byte-for-byte identical to Stage 1's; only the chat
+client construction switches based on `FOUNDRY_PROJECT_ENDPOINT` (the
+platform-injected env var Foundry sets inside hosted-agent containers).
 
 ## What's deployed
 
-| Resource | Plane | Purpose |
-|---|---|---|
-| `rg-foundry-talk-dev` resource group | control | Everything lives here, `swedencentral`. |
-| Foundry account `foundry-talk-dev` | control | `kind=AIServices`, custom subdomain matches the account name. |
-| RAI policy `fraud-only` | control | Bedrock-Guardrails parity: HIGH filters on Hate/Sexual/Violence/Self-harm, Jailbreak + Indirect-Attack blocks. |
-| `gpt-4o-mini` deployment | control | `GlobalStandard` sku, capacity 10, bound to the RAI policy above. |
-| Foundry project `fraud-detection` | control | System-assigned MI. |
-| 2 × `RoleAssignment` | control | Deployer SP gets `Cognitive Services User` + `Azure AI User` on the account. |
-| 4 × `FileV2` | **data** | Each fraud-policy markdown, uploaded via the bridged provider. |
-| `VectorStoreV2 fraud-policies` | **data** | Indexes the 4 files for `file_search`, 30-day expiry. |
-| `AgentV2 fraud-detection-agent` | **data** | Triage agent, `function(block_credit_card)` + `file_search`. |
-| `AgentV2 fraud-review-agent` | **data** | Second-opinion agent, `function(escalate_to_supervisor)` + `file_search`. |
-| `AgentApplication fraud-ops-app` | control | Consolidates both AgentV2s under a single "Fraud Operations" product. |
+| Resource | Purpose |
+|---|---|
+| `rg-foundry-talk-basic-dev` resource group | All Stage 2 resources, `swedencentral`. |
+| `foundrytalkbasicswe` Azure Container Registry | Holds the agent image; Basic SKU; admin enabled for demo simplicity. |
+| `pulumi-docker-build` Image | Builds `fraud-detection-agent:<source-hash>` from `../fraud-detection-agent/` and pushes to ACR. Hash bumps the tag automatically when source changes. |
+| `foundry-talk-basic-dev-2` Foundry account | `kind=AIServices`, system-assigned MI, custom subdomain matches the account name. |
+| `fraud-only` RAI policy | **The "extra Foundry feature" — Bedrock-Guardrails parity.** HIGH filters on Hate / Sexual / Violence / Self-harm, plus Jailbreak + Indirect-Attack prompt blocks and Protected-Material completion blocks. |
+| `gpt-4o-mini` model deployment | `GlobalStandard`, capacity 10, **bound to the RAI policy** above. |
+| `fraud-detection` Foundry project | System-assigned MI. |
+| `agents` AccountCapabilityHost | Unlocks `kind=hosted` AgentV2s on this account. |
+| 3 × deployer `RoleAssignment` | `Cognitive Services User` + `Azure AI User` + `Azure AI Project Manager` on the account. |
+| 2 × MI `RoleAssignment` (account + project) | `AcrPull` on the registry — both MIs need it (account MI for the platform's outer pull path, project MI per the deploy-hosted-agent docs). |
+| `acr-connection` ProjectConnection | `category=ContainerRegistry`, `authType=ManagedIdentity` — Foundry resolves the registry through this connection at hosted-agent image-pull time. |
+| `fraud-detection-agent` AgentV2 (`kind=hosted`) | The deployed container. 1 vCPU / 2 GiB, Responses protocol, env-var `MODEL_DEPLOYMENT_NAME=gpt-4o-mini`, `warmup=true`. |
+| `fraud-agent-ai-user` RoleAssignment | The auto-minted agent identity gets `Azure AI User` on the account so it can call the model deployment at runtime. |
 
-See `fraud-policies/*.md` for the knowledge base the agents reason over.
+## The container source
+
+Lives at `../fraud-detection-agent/` and contains the **same files as Stage 1's
+`local-prototype/`**, vendored here so the Docker build context is
+self-contained:
+
+```
+fraud-detection-agent/
+├── agent.py          # dual-mode: FoundryChatClient if FOUNDRY_PROJECT_ENDPOINT set, else Foundry Local
+├── tools.py          # plain Python tools — get_user_profile, get_recent_transactions, block_credit_card
+├── main.py           # ResponsesHostServer(agent).run() — the protocol-library entry point
+├── requirements.txt  # agent-framework + agent-framework-foundry-hosting + azure-identity
+└── Dockerfile        # python:3.12-slim, EXPOSE 8088, CMD python main.py
+```
+
+If you change Stage 1's `agent.py` / `tools.py` / `server.py`, copy them
+across (`server.py` → `main.py`):
+
+```bash
+cp local-prototype/{agent.py,tools.py} basic-foundry-deployment/fraud-detection-agent/
+cp local-prototype/server.py basic-foundry-deployment/fraud-detection-agent/main.py
+```
+
+The Pulumi program hashes the source tree to set the image tag, so the
+hosted agent gets a new version automatically on the next `pulumi up`.
 
 ## Prereqs
 
-Same as the rest of the repo (see top-level `AGENTS.md` / `CLAUDE.md`):
+Same as the rest of the repo (see top-level [`AGENTS.md`](../AGENTS.md)):
 
 - `uv` + Python 3.11+
-- Pulumi CLI ≥ 3.147
+- Pulumi CLI ≥ 3.231
+- Docker (for `pulumi-docker-build` to build the agent image)
+- `az` CLI 2.84+
 - Membership in the `ediri` Pulumi org (so `foundry-talk/dev` ESC env is
-  resolvable — it imports `pulumi-idp/auth`).
+  resolvable — it imports `pulumi-idp/auth`)
 
 ESC env import happens inside `infra/Pulumi.dev.yaml`, so the Azure OIDC
 vars auto-load; no `pulumi env run` prefix needed for `infra/` commands.
@@ -149,62 +97,47 @@ vars auto-load; no `pulumi env run` prefix needed for `infra/` commands.
 
 ```bash
 cd basic-foundry-deployment/infra
-uv sync                 # pulls pulumi + pulumi-azure-native + bridged provider
+uv sync
 pulumi preview
 pulumi up --yes
 ```
 
-**Wait 10–30 min after `pulumi up`** before invoking — the deployer SP role
-assignments need to propagate through Foundry's access-check cache
-(CLAUDE.md gotcha #3). Hitting the Responses API too soon returns 401 or
-`ResourceNotFound`. Retry rather than add more role assignments.
+**Wait 2–5 min after `pulumi up` finishes** before invoking. The
+hosted-agent runtime needs to warm up (`warmup_timeout="5m"`); the deployer
+SP RBAC also takes a few minutes to propagate through Foundry's access-check
+cache (CLAUDE.md gotcha #3). Hitting the Responses API too early returns
+401 or empty agent responses.
 
 ## Invoke
 
 ```bash
 cd basic-foundry-deployment
-./test.sh                           # fires the canonical John-Doe-Tokyo alert at the detection agent
-./test.sh detection                 # same as above (explicit role)
-./test.sh review                    # fires a second-opinion review at the review agent
-./test.sh detection "ALERT: …"      # detection agent with your own prompt
-./test.sh review "REVIEW REQUEST …" # review agent with your own prompt
+./test.sh                                # default John-Doe-Tokyo alert
+./test.sh "ALERT: User foo paid \$50…"   # custom alert
 ```
 
-Expected happy paths:
+Expected happy path:
 
 ```
---- INCOMING REQUEST (detection) ---
+POST https://foundry-talk-basic-dev-2.services.ai.azure.com/api/projects/fraud-detection
+     /agents/fraud-detection-agent/endpoint/protocols/openai/v1/responses
+--- INPUT ---
 ALERT: New Transaction Attempt
-User ID: user_123
-Amount: $2000
-Merchant: Electronics Store
-Location: Tokyo, Japan
-Time: 09:15
------------------------------------
+User ID: user_123  Amount: $2000  Merchant: Electronics Store
+Location: Tokyo, Japan  Time: 09:15
+-------------
 
-AGENT ACTIVATED (endpoint: https://foundry-talk-dev.services.ai.azure.com/…, agent: fraud-detection-agent)
-
-[ACTION] BLOCKING CARD for user_123. REASON: Amount anomaly exceeding $1,500 + Tier-1 electronics merchant.
-
---- AGENT RESPONSE ---
-The credit card for user_123 has been blocked … (TICKET-999).
+--- AGENT VERDICT ---
+{"name": "get_user_profile", "arguments": {"user_id": "user_123"}}
+{"name": "get_recent_transactions", "arguments": {"user_id": "user_123"}}
+{"name": "block_credit_card", "arguments": {"user_id": "user_123",
+ "reason": "Impossible travel from London to Tokyo + high-risk merchant."}}
+DECISION: BLOCK CARD FOR SUSPICIOUS ACTIVITY.
 ```
 
-```
---- INCOMING REQUEST (review) ---
-REVIEW REQUEST
-Ticket ID: TICKET-999
-…
-Customer profile note: Customer called in last week to say they are travelling to Tokyo …
------------------------------------
-
-AGENT ACTIVATED (endpoint: https://foundry-talk-dev.services.ai.azure.com/…, agent: fraud-review-agent)
-
-[ACTION] ESCALATING TICKET-999 to supervisor. SUMMARY: … mitigating condition (pre-notified travel) applies …
-
---- AGENT RESPONSE ---
-Investigator Case Note: … escalated for supervisor review …
-```
+The agent's tool-call loop runs inside the Foundry-hosted container — same
+`get_user_profile` / `get_recent_transactions` / `block_credit_card` Python
+functions Stage 1 validated locally.
 
 ## Destroy
 
@@ -214,31 +147,21 @@ pulumi destroy --yes
 ```
 
 Foundry soft-deletes the account for 48 h. If you redeploy before then,
-purge first:
+purge first (CLAUDE.md gotcha #2):
 
 ```bash
 az cognitiveservices account purge \
-    --name foundry-talk-dev --location swedencentral --resource-group rg-foundry-talk-dev
+    --name foundry-talk-basic-dev-2 --location swedencentral \
+    --resource-group rg-foundry-talk-basic-dev
 ```
-
-## How this differs from Stage 1
-
-| | Stage 1 (`local-prototype/`) | Stage 2 (this) |
-|---|---|---|
-| Orchestrator | MAF `Agent` running locally | Foundry hosted, Responses API |
-| Model | Foundry Local `qwen2.5-7b` | Cloud `gpt-4o-mini` |
-| Agents | 1 Python script | 2 specialised declarative agents under 1 AgentApplication |
-| Tools | 3 × plain Python functions | 2 × `function` schemas (block_credit_card + escalate_to_supervisor) + `file_search` |
-| Knowledge base | None — facts are in the mock `USER_DB` dict | 4 × markdown policy docs in a shared vector store |
-| Safety | System prompt only | System prompt + RAI policy (HIGH filters, jailbreak / indirect-attack blocks) |
-| IaC | None | Pulumi `pulumi-azure-native` (control plane) + bridged `dirien/azurefoundry` (data plane) |
 
 ## How this differs from Stage 3
 
-Stage 3 rebuilds the same agent as **MAF code in a container**, running on
-Azure Container Apps and driving Foundry's `MemoryStoreV2` + a FastMCP
-risk-scoring server through MAF primitives (`FoundryMemoryProvider`,
-`MCPStreamableHTTPTool`). Stage 2 is the last stop where the agent
-definition itself is declarative IaC; Stage 3 is where you go when you need
-custom orchestration, short + long-term memory, or tools that aren't just
-JSON-schema functions.
+Stage 3 takes the same hosted-agent pattern and grows it into a fleet:
+**three** specialised hosted agents (`fraud-triage`, `investigator-agent`,
+`fraud-action`) sharing one custom MCP risk server, plus `MemoryStoreV2`,
+Foundry IQ (Azure AI Search-backed knowledge base), an APIM AI Gateway with
+a UI-facing API surface, Application Insights, and a governed declarative
+`prompt` agent (`fraud-gateway-agent`) preserved for the governance demo.
+Stage 2 is the simplest hosted-agent stack you can ship — one container,
+one model deployment, one safety policy.

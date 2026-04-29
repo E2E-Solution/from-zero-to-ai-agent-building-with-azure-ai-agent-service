@@ -15,4 +15,4 @@ packages:
     version: 0.8.1
     parameters:
       - registry.terraform.io/dirien/azurefoundry
-      - 0.4.0
+      - 0.8.4

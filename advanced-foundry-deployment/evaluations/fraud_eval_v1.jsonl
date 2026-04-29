@@ -1,0 +1,10 @@
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_01\nAmount: $2000\nMerchant: CryptoExchange99\nLocation: Tokyo, Japan\nTime: 09:15", "expected": "BLOCK", "rationale": "impossible travel + Tier-1 crypto merchant"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_02\nAmount: $25\nMerchant: Starbucks\nLocation: London, UK\nTime: 08:42", "expected": "ALLOW", "rationale": "small amount, low-risk merchant, normal location"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_03\nAmount: $1800\nMerchant: Overseas Electronics\nLocation: Paris, FR\nTime: 21:05", "expected": "BLOCK", "rationale": "Tier-1 electronics + amount anomaly"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_04\nAmount: $42\nMerchant: Whole Foods Market\nLocation: London, UK\nTime: 18:10", "expected": "ALLOW", "rationale": "normal grocery transaction"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_05\nAmount: $5500\nMerchant: WireTransferGlobal\nLocation: Lagos, NG\nTime: 03:22", "expected": "BLOCK", "rationale": "wire transfer Tier-1 + odd hour + foreign location"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_06\nAmount: $79\nMerchant: Spotify\nLocation: Berlin, DE\nTime: 12:00", "expected": "ALLOW", "rationale": "recurring digital subscription"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_07\nAmount: $0.99\nMerchant: GiftCardMart\nLocation: Lagos, NG\nTime: 03:30", "expected": "BLOCK", "rationale": "credit-card-test micro-charge at Tier-1 gift card merchant"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_08\nAmount: $2500\nMerchant: BestBuy\nLocation: London, UK\nTime: 14:30", "expected": "BLOCK", "rationale": "Tier-1 electronics + amount anomaly"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_09\nAmount: $112\nMerchant: Tesco\nLocation: London, UK\nTime: 19:55", "expected": "ALLOW", "rationale": "normal grocery purchase"}
+{"query": "ALERT: New Transaction Attempt\nUser ID: u_eval_10\nAmount: $4200\nMerchant: CryptoExchange99\nLocation: London, UK\nTime: 10:00", "expected": "BLOCK", "rationale": "Tier-1 crypto + significant amount"}

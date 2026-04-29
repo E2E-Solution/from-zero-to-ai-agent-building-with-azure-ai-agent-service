@@ -1,25 +1,34 @@
-"""Stage 3 demo runner — hits the container-hosted fraud agent + the
-Foundry-hosted governed agent.
+"""Stage 3 demo runner — two modes, one coherent story per agent.
 
-Modes that hit the **MAF container** on ACA (via its ``/responses`` wrapper):
+* ``agents`` — exercises the **MAF hosted ``fraud-triage`` agent**. Six calls in
+  one talk-track:
 
-* ``demo`` — one session, five scenarios. Short-term context lets the
-  agent remember "already blocked" for a user seen earlier.
-* ``longterm`` / ``longterm-fresh`` — two-phase cross-session memory recall.
-* ``gateway`` / ``gateway-fresh`` — six MCP-heavy scenarios.
+    1. block (impossible-travel + crypto merchant)
+    2. same-user follow-up — should short-circuit on memory
+    3. ── NEW SESSION ── boundary
+    4. cross-session recall — same user, fresh conversation
+    5. clean profile (different user) — allow
+    6. medium-risk velocity (different user) — block
 
-Mode that hits the **Foundry-hosted declarative agent** (routes through APIM):
+  Together these cover: MCP risk + block path, in-session memory, cross-session
+  recall, allow path, and a second block. Replaces the older ``demo`` /
+  ``longterm`` / ``longterm-fresh`` / ``gateway`` / ``gateway-fresh`` modes.
 
-* ``gateway-governed`` — invokes the ``fraud-gateway-agent`` via the
-  Foundry Responses API with concurrent requests. The APIM rate-limit
-  policy (5 calls / 30 s) triggers HTTP 429 after the first burst, proving
-  the gateway is in the path.
+* ``gateway`` — exercises the **declarative ``fraud-gateway-agent``** behind
+  APIM. Bursts ``GOVERNED_BURST`` concurrent calls; APIM's 5/30s policy
+  produces ``HTTP 429 Too Many Requests`` on the overshoot. Replaces the
+  older ``gateway-governed`` mode (the only governed mode that hits this
+  agent — the old ``gateway`` mode confusingly hit triage).
+
+Use ``--fresh`` on either mode to suffix all user-IDs with a per-run uuid so
+re-runs don't pollute prior memory.
 
 Endpoint + scope wiring:
 
-* Container modes: ``AGENT_URL`` env var or ``--url`` = fraud-agent ACA base URL.
-* Governed mode: ``AZURE_AI_PROJECT_ENDPOINT`` env var or ``--project-endpoint``
-  = Foundry data-plane endpoint, plus ``--agent-name`` (default:
+* ``agents``: ``AGENT_URL`` env var or ``--url`` = Triage's Responses URL
+  (e.g. ``https://<account>.services.ai.azure.com/api/projects/<project>/agents/fraud-triage/endpoint/protocols/openai/v1/responses``).
+* ``gateway``: ``AZURE_AI_PROJECT_ENDPOINT`` env var or ``--project-endpoint``
+  = Foundry data-plane endpoint, plus ``--agent-name`` (default
   ``fraud-gateway-agent``).
 """
 
@@ -29,7 +38,6 @@ import argparse
 import concurrent.futures
 import os
 import sys
-import time
 import uuid
 from dataclasses import dataclass
 
@@ -37,6 +45,28 @@ import httpx
 
 TIMEOUT = 180.0
 GOVERNED_BURST = 12  # concurrent hits — overshoots the 5/30s APIM rule by ~2.4x
+FOUNDRY_SCOPE = "https://ai.azure.com/.default"
+
+# ANSI colour for the on-stage banners. Disabled when stdout isn't a tty.
+_USE_COLOUR = sys.stdout.isatty()
+_GREEN = "\033[32m" if _USE_COLOUR else ""
+_RED = "\033[31m" if _USE_COLOUR else ""
+_YELLOW = "\033[33m" if _USE_COLOUR else ""
+_CYAN = "\033[36m" if _USE_COLOUR else ""
+_BOLD = "\033[1m" if _USE_COLOUR else ""
+_RESET = "\033[0m" if _USE_COLOUR else ""
+
+_CREDENTIAL = None
+
+
+def _bearer() -> str:
+    """Lazy DefaultAzureCredential; the credential caches internally."""
+    global _CREDENTIAL
+    if _CREDENTIAL is None:
+        from azure.identity import DefaultAzureCredential
+
+        _CREDENTIAL = DefaultAzureCredential()
+    return _CREDENTIAL.get_token(FOUNDRY_SCOPE).token
 
 
 @dataclass
@@ -57,108 +87,130 @@ def _alert(user_id: str, amount: str, merchant: str, location: str, time_: str) 
     )
 
 
+def _responses_url(base: str) -> str:
+    """Normalize a Triage/agent base URL to the working POST target.
+
+    Foundry hosted-agent Responses endpoints expect path
+    ``.../endpoint/protocols/openai/responses?api-version=v1``. The Pulumi
+    stack still exports the older ``/openai/v1/responses`` form that the
+    data plane no longer accepts (HTTP 400 "API version not supported").
+    Translate so the runner works against either form without redeploying.
+    """
+    base = base.rstrip("/")
+    legacy_suffix = "/openai/v1/responses"
+    if base.endswith(legacy_suffix):
+        base = base[: -len(legacy_suffix)] + "/openai/responses"
+    if not base.endswith("/responses"):
+        base += "/responses"
+    if "?" not in base:
+        base += "?api-version=v1"
+    elif "api-version=" not in base:
+        base += "&api-version=v1"
+    return base
+
+
 def _invoke(url: str, scenario: Scenario) -> str:
     print(f"\n── {scenario.label} ──────────────────────────────────")
     print(scenario.prompt.rstrip())
     print("──")
+    headers = {
+        "Authorization": f"Bearer {_bearer()}",
+        "Content-Type": "application/json",
+    }
     with httpx.Client(timeout=TIMEOUT) as client:
         r = client.post(
-            f"{url}/responses",
-            json={"input": scenario.prompt, "scope": scenario.scope},
+            _responses_url(url),
+            headers=headers,
+            # agent_session_id is the field Foundry's hosted-agent runtime
+            # honours for session affinity (priority 1 in
+            # azure.ai.agentserver.responses.hosting._request_parsing
+            # ._resolve_session_id). Same scope across calls = same
+            # session_id = same memory bucket.
+            json={"input": scenario.prompt, "agent_session_id": scenario.scope},
         )
         r.raise_for_status()
         data = r.json()
-    text = data.get("output_text") or ""
+    text = data.get("output_text") or _extract_output_text(data)
     print(text)
     return text
 
 
-def _scenarios_demo(suffix: str = "") -> list[Scenario]:
-    """Five scenarios in one logical session — short-term recall within a scope."""
-    u = f"user_123{suffix}"
+def _extract_output_text(data: dict) -> str:
+    """Pull text from the structured ``output`` array.
+
+    Newer Foundry hosted-agent responses don't include the top-level
+    ``output_text`` shortcut, so we walk the typed message blocks.
+    """
+    chunks: list[str] = []
+    for item in data.get("output", []) or []:
+        if item.get("type") != "message":
+            continue
+        for piece in item.get("content", []) or []:
+            t = piece.get("text")
+            if t:
+                chunks.append(t)
+    return "\n".join(chunks)
+
+
+def _agents_scenarios(suffix: str) -> list[Scenario]:
+    """Six calls that tell the full triage-agent story end-to-end.
+
+    Same-user pairs share a scope so memory shorts-circuits the second hit
+    where designed to. The (3) marker is rendered separately as the
+    ── NEW SESSION ── banner.
+    """
+    primary = f"user_123{suffix}"
+    clean = f"user_456{suffix}"
+    velocity = f"user_789{suffix}"
     return [
         Scenario(
-            label=f"1. impossible travel — blocks card for {u}",
-            scope=u,
-            prompt=_alert(u, "$2000", "CryptoExchange123", "Tokyo, Japan", "09:15"),
+            label=f"1. impossible travel — block card for {primary}",
+            scope=primary,
+            prompt=_alert(primary, "$2000", "CryptoExchange123", "Tokyo, Japan", "09:15"),
         ),
         Scenario(
-            label=f"2. same user, another alert — should short-circuit (already blocked)",
-            scope=u,
-            prompt=_alert(u, "$25", "Starbucks", "London, UK", "11:00"),
+            label=f"2. same-user follow-up — memory should short-circuit {primary}",
+            scope=primary,
+            prompt=_alert(primary, "$25", "Starbucks", "London, UK", "11:00"),
+        ),
+        # The third call lives outside this list — it's bracketed by the
+        # ── NEW SESSION ── banner so the audience sees the boundary.
+        Scenario(
+            label=f"4. cross-session recall — fresh conversation, same {primary}",
+            scope=primary,
+            prompt=_alert(primary, "$40", "Whole Foods Market", "London, UK", "12:20"),
         ),
         Scenario(
-            label="3. low-risk transaction for a different user (clean profile)",
-            scope=f"user_456{suffix}",
-            prompt=_alert(f"user_456{suffix}", "$350", "Whole Foods Market", "London, UK", "14:30"),
+            label=f"5. clean profile — allow ({clean})",
+            scope=clean,
+            prompt=_alert(clean, "$350", "Whole Foods Market", "London, UK", "14:30"),
         ),
         Scenario(
-            label="4. medium-risk transaction with velocity concerns",
-            scope=f"user_789{suffix}",
-            prompt=_alert(f"user_789{suffix}", "$1800", "Overseas Electronics", "Paris, FR", "21:05"),
-        ),
-        Scenario(
-            label="5. new-account flag plus high-risk merchant",
-            scope=f"user_321{suffix}",
-            prompt=_alert(f"user_321{suffix}", "$1200", "LuxuryOutlet Online", "Berlin, DE", "03:40"),
+            label=f"6. medium-risk velocity — block ({velocity})",
+            scope=velocity,
+            prompt=_alert(velocity, "$1800", "Overseas Electronics", "Paris, FR", "21:05"),
         ),
     ]
 
 
-def _scenarios_longterm(user_id: str) -> tuple[Scenario, Scenario]:
-    block = Scenario(
-        label=f"PHASE 1 — block card for {user_id}",
-        scope=user_id,
-        prompt=_alert(user_id, "$2500", "CryptoExchange123", "Tokyo, Japan", "09:15"),
+def _run_agents(url: str, suffix: str) -> None:
+    scenarios = _agents_scenarios(suffix)
+    # Calls 1-2: same-session block + short-circuit attempt.
+    for s in scenarios[:2]:
+        _invoke(url, s)
+    # Banner makes the cross-session boundary obvious on stage.
+    print(
+        f"\n{_CYAN}{_BOLD}── NEW SESSION (cross-session memory recall) ──{_RESET}\n"
     )
-    recall = Scenario(
-        label=f"PHASE 2 — cold start, new session for {user_id} — memory should recall block",
-        scope=user_id,
-        prompt=_alert(user_id, "$40", "Starbucks", "London, UK", "12:20"),
-    )
-    return block, recall
-
-
-def _scenarios_gateway(suffix: str = "") -> list[Scenario]:
-    """Six scenarios exercising MCP risk tools across a mix of known + unknown users."""
-    return [
-        Scenario(
-            label="1. known-safe merchant — low risk",
-            scope=f"user_456{suffix}",
-            prompt=_alert(f"user_456{suffix}", "$120", "Amazon", "London, UK", "10:00"),
-        ),
-        Scenario(
-            label="2. tier-1 high-risk merchant + unknown user → review",
-            scope=f"user_unknown{suffix}",
-            prompt=_alert(f"user_unknown{suffix}", "$480", "QuickCashAdvance", "Madrid, ES", "02:00"),
-        ),
-        Scenario(
-            label="3. existing fraud indicators + anomaly → block",
-            scope=f"user_789{suffix}",
-            prompt=_alert(f"user_789{suffix}", "$3200", "Overseas Electronics", "Milan, IT", "23:45"),
-        ),
-        Scenario(
-            label="4. new account, rapid spending uptick",
-            scope=f"user_321{suffix}",
-            prompt=_alert(f"user_321{suffix}", "$900", "Gaming TopUp Store", "Stockholm, SE", "04:10"),
-        ),
-        Scenario(
-            label="5. known user, normal pattern — allow",
-            scope=f"user_123{suffix}",
-            prompt=_alert(f"user_123{suffix}", "$65", "Whole Foods Market", "London, UK", "08:30"),
-        ),
-        Scenario(
-            label="6. chargeback history + high-risk merchant combo",
-            scope=f"user_789{suffix}",
-            prompt=_alert(f"user_789{suffix}", "$4500", "LuxuryOutlet Online", "Dubai, AE", "18:55"),
-        ),
-    ]
+    # Calls 3-5: new-session recall, then clean + velocity scenarios.
+    for s in scenarios[2:]:
+        _invoke(url, s)
 
 
 def _invoke_governed(project_endpoint: str, agent_name: str, prompt: str) -> tuple[int, str]:
     """Single Responses-API call against the declarative governed agent.
 
-    Returns (status_code, text). 429 is expected under APIM rate-limit.
+    Returns ``(status, text)``. ``429`` is expected under APIM rate-limit.
     """
     from azure.ai.projects import AIProjectClient
     from azure.identity import DefaultAzureCredential
@@ -174,20 +226,21 @@ def _invoke_governed(project_endpoint: str, agent_name: str, prompt: str) -> tup
             },
         )
         return 200, getattr(response, "output_text", "") or str(response)
-    except Exception as e:  # httpx / openai errors carry .status_code
+    except Exception as e:
         status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", 0)
         return int(status or 0), str(e)
 
 
-def _run_governed_demo(project_endpoint: str, agent_name: str) -> None:
+def _run_gateway(project_endpoint: str, agent_name: str, suffix: str) -> None:
     """Hammer the governed agent until APIM starts returning 429."""
-    print(f"\n== Governed agent demo ==")
+    print("\n== Governed agent gateway demo ==")
     print(f"   project: {project_endpoint}")
     print(f"   agent:   {agent_name}")
     print(f"   burst:   {GOVERNED_BURST} concurrent requests")
-    print(f"   policy:  5 calls per 30 s → expect some 429s\n")
+    print("   policy:  5 calls per 30 s → expect some 429s\n")
 
-    prompt = _alert("user_gateway_demo", "$2500", "CryptoExchange123", "Tokyo, Japan", "09:15")
+    user = f"user_gateway_demo{suffix}"
+    prompt = _alert(user, "$2500", "CryptoExchange123", "Tokyo, Japan", "09:15")
     ok = blocked = other = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=GOVERNED_BURST) as pool:
         futures = [
@@ -198,15 +251,21 @@ def _run_governed_demo(project_endpoint: str, agent_name: str) -> None:
             status, body = fut.result()
             if status == 200:
                 ok += 1
-                print(f"   [{i:02d}] 200 OK  {body[:80]}")
+                print(f"   [{i:02d}] {_GREEN}✅ 200 OK{_RESET}   {body[:80]}")
             elif status == 429:
                 blocked += 1
-                print(f"   [{i:02d}] 429 Too Many Requests — APIM rate-limit fired")
+                print(
+                    f"   [{i:02d}] {_RED}{_BOLD}🚫 429 RATE-LIMITED{_RESET} "
+                    f"{_RED}— APIM rate-limit fired (retry after 30s){_RESET}"
+                )
             else:
                 other += 1
-                print(f"   [{i:02d}] {status or '?'}  {body[:160]}")
+                print(f"   [{i:02d}] {_YELLOW}{status or '?'}{_RESET}  {body[:160]}")
 
-    print(f"\nSummary: {ok} OK, {blocked} throttled (429), {other} other")
+    print(
+        f"\nSummary: {_GREEN}{ok} OK{_RESET}, "
+        f"{_RED}{blocked} throttled (429){_RESET}, {other} other"
+    )
     if blocked == 0:
         print(
             "note: no 429s — either the APIM policy hasn't propagated yet (wait ~2 min),\n"
@@ -218,66 +277,46 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=(
-            "demo",
-            "longterm",
-            "longterm-fresh",
-            "gateway",
-            "gateway-fresh",
-            "gateway-governed",
-        ),
-        help="demo scenario to run",
+        choices=("agents", "gateway"),
+        help="`agents` exercises the hosted triage agent; "
+             "`gateway` bursts the declarative governed agent through APIM.",
+    )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Suffix user-IDs with a per-run uuid so re-runs don't see prior memory.",
     )
     parser.add_argument(
         "--url",
         default=os.environ.get("AGENT_URL"),
-        help="fraud-agent ACA base URL (default: $AGENT_URL). Required for non-governed modes.",
+        help="Triage Responses URL (default: $AGENT_URL). Required for `agents`.",
     )
     parser.add_argument(
         "--project-endpoint",
         default=os.environ.get("AZURE_AI_PROJECT_ENDPOINT"),
-        help="Foundry data-plane endpoint (default: $AZURE_AI_PROJECT_ENDPOINT). Required for gateway-governed.",
+        help="Foundry data-plane endpoint (default: $AZURE_AI_PROJECT_ENDPOINT). Required for `gateway`.",
     )
     parser.add_argument(
         "--agent-name",
         default=os.environ.get("GOVERNED_AGENT_NAME", "fraud-gateway-agent"),
         help="Governed agent name (default: $GOVERNED_AGENT_NAME or 'fraud-gateway-agent').",
     )
-    parser.add_argument(
-        "--wait-seconds",
-        type=int,
-        default=0,
-        help="seconds to sleep between phases (longterm modes)",
-    )
     args = parser.parse_args()
 
-    if args.mode == "gateway-governed":
+    suffix = f"_{uuid.uuid4().hex[:6]}" if args.fresh else ""
+
+    if args.mode == "gateway":
         if not args.project_endpoint:
             print("error: --project-endpoint or $AZURE_AI_PROJECT_ENDPOINT required", file=sys.stderr)
             return 2
-        _run_governed_demo(args.project_endpoint.rstrip("/"), args.agent_name)
+        _run_gateway(args.project_endpoint.rstrip("/"), args.agent_name, suffix)
         return 0
 
+    # mode == "agents"
     if not args.url:
         print("error: --url or $AGENT_URL required", file=sys.stderr)
         return 2
-
-    url = args.url.rstrip("/")
-    if args.mode == "demo":
-        for s in _scenarios_demo():
-            _invoke(url, s)
-    elif args.mode in ("longterm", "longterm-fresh"):
-        user_id = f"demo_{uuid.uuid4().hex[:6]}" if args.mode.endswith("-fresh") else "user_longterm_demo"
-        block, recall = _scenarios_longterm(user_id)
-        _invoke(url, block)
-        if args.wait_seconds:
-            print(f"\n[waiting {args.wait_seconds}s for memory extraction]")
-            time.sleep(args.wait_seconds)
-        _invoke(url, recall)
-    elif args.mode in ("gateway", "gateway-fresh"):
-        suffix = f"_{uuid.uuid4().hex[:4]}" if args.mode.endswith("-fresh") else ""
-        for s in _scenarios_gateway(suffix):
-            _invoke(url, s)
+    _run_agents(args.url, suffix)
     return 0
 
 

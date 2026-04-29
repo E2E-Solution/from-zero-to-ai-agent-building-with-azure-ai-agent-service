@@ -1,13 +1,27 @@
-# Stage 1 — Local prototype
+# Stage 1 — Local prototype (hosted-agent local validation)
 
 Fraud-detection agent running on your laptop with **Microsoft Agent Framework
-(MAF)** + **Foundry Local**. No Azure account, no network calls — the model and
-the orchestration loop both run on this machine.
+(MAF)** + **Foundry Local**, served behind the **Foundry hosted-agent protocol
+library** (`agent-framework-foundry-hosting` → `azure-ai-agentserver-responses`).
+This is the [recommended local-validation step](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent#package-and-test-your-agent-locally)
+before containerising the agent and pushing it to Foundry as a hosted agent —
+the server speaks the **exact same Responses protocol on port 8088** that
+Foundry's runtime expects in production.
+
+No Azure account, no network calls — the model and the orchestration loop both
+run on this machine.
 
 ## What it does
 
-Takes a transaction alert for John Doe (London → Tokyo, 15 min apart, $2000
-electronics) and:
+A two-process flow:
+
+* **`server.py`** — wraps the MAF agent in `ResponsesHostServer(...)` and
+  exposes `POST /responses` + `GET /readiness` on `http://localhost:8088`.
+* **`demo_simulation.py`** — HTTP client. Polls `/readiness`, then POSTs the
+  canonical fraud alert to `/responses` and prints the verdict.
+
+The agent itself takes a transaction alert for John Doe (London → Tokyo, 15 min
+apart, $2000 electronics) and:
 
 1. Calls `get_user_profile(user_123)` → returns home location + last txn
 2. Calls `get_recent_transactions(user_123)` → returns last txn time + place
@@ -63,16 +77,29 @@ foundry cache list
 
 ### 3. Install Python deps + run
 
+`run.sh` boots `server.py` in the background, polls `/readiness`, then runs the
+demo client against it. The server stays up only for the duration of the
+script — kill it explicitly (`Ctrl-C`) when developing interactively.
+
 ```bash
 cd local-prototype
 ./run.sh
 ```
 
-Or directly:
+Two-terminal flow (matches what you'd do when developing the container):
 
 ```bash
+# Terminal 1 — server
 uv sync
+uv run python -u server.py
+
+# Terminal 2 — client
+curl -s http://localhost:8088/readiness
 uv run python -u demo_simulation.py
+# or hit it with raw curl:
+curl -s -X POST http://localhost:8088/responses \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"ALERT: ...","stream":false}' | jq
 ```
 
 Override the model:
@@ -162,33 +189,48 @@ prerelease = "allow"
 ## What's wired together
 
 ```
-┌─────────────────────┐     ┌────────────────────────────────────┐
-│ demo_simulation.py  │────▶│ Agent (MAF)                        │
-│  asyncio.run()      │     │  client = OpenAIChatCompletionClient│
-└─────────────────────┘     │           (base_url=foundry-local) │
-                            │  tools  = [get_user_profile,       │
-                            │            get_recent_transactions,│
-                            │            block_credit_card]      │
-                            └──────────────┬─────────────────────┘
-                                           │
-                              http://127.0.0.1:<port>/v1
-                                           │
-                            ┌──────────────▼─────────────────────┐
-                            │ Foundry Local                      │
-                            │  qwen2.5-7b-instruct-generic-gpu:4 │
-                            └────────────────────────────────────┘
+┌────────────────────────┐  POST /responses     ┌────────────────────────────────┐
+│ demo_simulation.py     │─────────────────────▶│ server.py                      │
+│  GET  /readiness       │                      │  ResponsesHostServer(agent)    │
+│  POST /responses       │◀─────────────────────│   ├─ /responses  (Responses)   │
+│       (HTTP client)    │                      │   └─ /readiness  (health)      │
+└────────────────────────┘                      │  port 8088                     │
+                                                └──────────────┬─────────────────┘
+                                                               │ Agent (MAF)
+                                                               │  client = OpenAI-
+                                                               │   ChatCompletionClient
+                                                               │  tools  = [get_user_profile,
+                                                               │            get_recent_transactions,
+                                                               │            block_credit_card]
+                                                               ▼
+                                                http://127.0.0.1:<port>/v1
+                                                               │
+                                                ┌──────────────▼─────────────────────┐
+                                                │ Foundry Local                      │
+                                                │  qwen2.5-7b-instruct-generic-gpu:4 │
+                                                └────────────────────────────────────┘
 ```
+
+`ResponsesHostServer` (from `agent-framework-foundry-hosting`) sits in front of
+the MAF `Agent` and translates between the **Responses protocol** Foundry
+expects and MAF's `Agent.run()` loop. Tool calls (Python functions) fire
+exactly as they would on the laptop, but the request/response wire format is
+identical to what Foundry's hosted runtime serves.
 
 ## Verified-working invocation
 
-Last successful run (with the directive prompt + qwen2.5-7b):
+Last successful run (with the directive prompt + qwen2.5-7b, via the
+`ResponsesHostServer` on port 8088):
 
 ```
+--- WAITING FOR LOCAL HOSTED-AGENT SERVER (http://localhost:8088) ---
+Server ready.
+--- INCOMING EVENT STREAM ---
 ALERT: New Transaction Attempt
 User ID: user_123  Amount: $2000  Merchant: Electronics Store
 Location: Tokyo, Japan  Time: 09:15
 
-AGENT ACTIVATED. Analyzing...
+AGENT ACTIVATED. POST /responses...
 {"name": "get_user_profile", "arguments": {"user_id": "user_123"}}
 {"name": "get_recent_transactions", "arguments": {"user_id": "user_123"}}
 The user's home location is London, UK, and their last transaction was in
@@ -206,9 +248,26 @@ DECISION: BLOCK CARD FOR SUSPICIOUS ACTIVITY.
 --- ANALYSIS COMPLETE ---
 ```
 
-## Why Foundry Local for Stage 1
+Server-side log at the same time:
 
-Two reasons:
+```
+azure.ai.agentserver: AgentServerHost starting on 0.0.0.0:8088
+azure.ai.agentserver: Host options: protocols=azure-ai-agentserver-core/2.0.0b3,
+                     azure-ai-agentserver-responses/1.0.0b5
+azure.ai.agentserver: 127.0.0.1 "GET  /readiness 1.1" 200
+azure.ai.agentserver: 127.0.0.1 "POST /responses  1.1" 200 in ~17s
+agent_framework: Function get_user_profile succeeded.
+agent_framework: Function get_recent_transactions succeeded.
+agent_framework: Function block_credit_card succeeded.
+```
+
+Same protocol library version (`azure-ai-agentserver-responses/1.0.0b5`) runs
+inside Stage 3's hosted-agent containers on Foundry — local validation here
+catches contract mismatches before they hit the cloud.
+
+## Why Foundry Local + the hosted-agent protocol library for Stage 1
+
+Three reasons:
 
 1. **No Azure dependency.** Stage 1 runs on a clean laptop with zero cloud
    resources, full stop. Same parity as the AWS Bedrock companion talk's
@@ -216,10 +275,16 @@ Two reasons:
 2. **Same `Agent + ChatClient` abstraction across all three stages.** Only the
    client implementation swaps:
    - Stage 1 → `OpenAIChatCompletionClient` against Foundry Local
-   - Stage 2 → declarative prompt agent in cloud Foundry (no client at all
+   - Stage 2 → declarative `prompt` agent in cloud Foundry (no client at all
      — Foundry hosts the loop)
-   - Stage 3 → MAF agent containerized on Foundry container_app, talking to
-     `FoundryChatClient` against cloud
+   - Stage 3 → MAF agent containerised as a Foundry **hosted agent**, talking
+     to `FoundryChatClient` against cloud
+3. **Identical Responses protocol surface as production.** `server.py` runs the
+   same `ResponsesHostServer` from `agent-framework-foundry-hosting` that
+   Stage 3's hosted agents use. Endpoints (`/responses`, `/readiness`), port
+   (`8088`), and on-the-wire payload shape match exactly — fixing a contract
+   bug locally is free; fixing it after `pulumi up` costs an ACR push and a
+   2–5 min hosted-agent warm-up cycle.
 
 ## References
 
