@@ -57,7 +57,7 @@ ESC env imports are in each stack's `Pulumi.dev.yaml`, so the env auto-loads —
 | Deploy a stage | `cd <stage>/infra && pulumi up --yes` |
 | Destroy a stage | `cd <stage>/infra && pulumi destroy --yes` |
 | Run Stage 1 demo | `cd local-prototype && ./run.sh` |
-| Run Stage 2 demo | `cd basic-foundry-deployment && ./test.sh detection` (or `review`) |
+| Run Stage 2 demo | `cd basic-foundry-deployment && ./test.sh` (default Tokyo alert; or `./test.sh "ALERT: ..."` for a custom payload) |
 | Run Stage 3 functional demo | `cd advanced-foundry-deployment && ./test.sh agents` (or `gateway`) |
 | Run Stage 3 quality eval | `cd advanced-foundry-deployment && ./test.sh eval` |
 | Run Stage 3 AI red team | `cd advanced-foundry-deployment && ./test.sh redteam` |

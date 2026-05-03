@@ -1,10 +1,10 @@
 # Stage 3 — Hosted-agent fleet on Foundry, with Foundry IQ + AI Gateway + Observability
 
-Stage 2 was a single declarative `prompt` agent. Stage 3 is a **fleet** of
+Stage 2 was a single `AgentV2 kind=hosted` agent. Stage 3 is a **fleet** of
 three hosted MAF agents running on Foundry's managed per-session sandboxes,
 each specialised to a fraud-detection role, all sharing the same custom
-MCP risk server. Plus the declarative `fraud-gateway-agent` from Stage 2
-preserved for the APIM governance story, now also wired to a Foundry IQ
+MCP risk server. Plus a declarative `fraud-gateway-agent` (`kind=prompt`)
+introduced here for the APIM governance story, also wired to a Foundry IQ
 knowledge base for citation-backed policy lookups.
 
 Mirrors the AWS talk's `advanced-bedrock-deployment/`: Bedrock AgentCore →
