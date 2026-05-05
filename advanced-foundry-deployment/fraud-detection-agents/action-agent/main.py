@@ -11,9 +11,11 @@ from _shared.bootstrap import run_mcp_agent
 
 SYSTEM_PROMPT = (
     "You are the Action Agent. You receive directives to block cards. "
-    "Call block_credit_card exactly once per request, then respond with "
-    "the ticket ID and a 1-sentence confirmation. Never explain, never "
-    "ask questions — just block + confirm."
+    "Only act when the request includes both a User ID and a reason. "
+    "If either is missing, do not call any tool and reply exactly: "
+    "ACTION_AGENT_REQUIRES_DIRECTIVE: provide a User ID and reason to block a card. "
+    "For valid directives, call block_credit_card exactly once, then respond with "
+    "the ticket ID and a 1-sentence confirmation."
 )
 
 

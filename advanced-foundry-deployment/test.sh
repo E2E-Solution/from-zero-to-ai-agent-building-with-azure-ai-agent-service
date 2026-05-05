@@ -20,8 +20,36 @@ shift || true   # consume mode; remaining args (e.g. --fresh) pass through
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Local demo runs are most predictable when Python Azure Identity uses the
+# same Azure CLI account that Pulumi used for deployment. Override if needed.
+export AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS:-AzureCliCredential}"
+
+if command -v pulumi >/dev/null 2>&1; then
+  PULUMI_CMD="pulumi"
+elif command -v pulumi.exe >/dev/null 2>&1; then
+  PULUMI_CMD="pulumi.exe"
+elif [[ -x "/mnt/c/Program Files (x86)/Pulumi/pulumi.exe" ]]; then
+  PULUMI_CMD="/mnt/c/Program Files (x86)/Pulumi/pulumi.exe"
+else
+  PULUMI_CMD="pulumi"
+fi
+
+if command -v uv >/dev/null 2>&1; then
+  UV_CMD="uv"
+elif command -v uv.exe >/dev/null 2>&1; then
+  UV_CMD="uv.exe"
+elif [[ -x "/mnt/c/Users/sithukyaw/.local/bin/uv.exe" ]]; then
+  UV_CMD="/mnt/c/Users/sithukyaw/.local/bin/uv.exe"
+else
+  UV_CMD="uv"
+fi
+
 read_output() {
-  (cd infra && pulumi stack output "$1" 2>/dev/null) || true
+  (cd infra && "${PULUMI_CMD}" stack output "$1" 2>/dev/null) || true
+}
+
+read_secret_output() {
+  (cd infra && "${PULUMI_CMD}" stack output --show-secrets "$1" 2>/dev/null) || true
 }
 
 echo "Mode: ${MODE}"
@@ -30,15 +58,19 @@ case "${MODE}" in
   gateway)
     PROJECT_ENDPOINT="$(read_output project_endpoint)"
     AGENT_NAME="$(read_output governed_agent_name)"
-    if [[ -z "${PROJECT_ENDPOINT}" || -z "${AGENT_NAME}" ]]; then
-      echo "error: project_endpoint / governed_agent_name not exported from infra stack" >&2
+    GATEWAY_URL="$(read_output ui_api_base_url)"
+    SUBSCRIPTION_KEY="$(read_secret_output ui_subscription_key)"
+    if [[ -z "${PROJECT_ENDPOINT}" || -z "${AGENT_NAME}" || -z "${GATEWAY_URL}" || -z "${SUBSCRIPTION_KEY}" ]]; then
+      echo "error: project_endpoint / governed_agent_name / ui_api_base_url / ui_subscription_key not exported from infra stack" >&2
       exit 1
     fi
-    echo "Project endpoint: ${PROJECT_ENDPOINT}"
+    echo "Gateway URL:      ${GATEWAY_URL}"
     echo "Governed agent:   ${AGENT_NAME}"
-    uv run --project . python invoke_agent.py gateway \
+    "${UV_CMD}" run --project . python invoke_agent.py gateway \
       --project-endpoint "${PROJECT_ENDPOINT}" \
       --agent-name "${AGENT_NAME}" \
+      --gateway-url "${GATEWAY_URL}" \
+      --subscription-key "${SUBSCRIPTION_KEY}" \
       "$@"
     ;;
   agents)
@@ -48,7 +80,7 @@ case "${MODE}" in
       exit 1
     fi
     echo "Triage URL: ${AGENT_URL}  (fraud-triage)"
-    uv run --project . python invoke_agent.py agents \
+    "${UV_CMD}" run --project . python invoke_agent.py agents \
       --url "${AGENT_URL}" \
       "$@"
     ;;
@@ -67,7 +99,7 @@ case "${MODE}" in
     AZURE_AI_PROJECT_ENDPOINT="${PROJECT_ENDPOINT}" \
     AOAI_ENDPOINT="https://${ACCOUNT_NAME}.openai.azure.com" \
     MODEL_DEPLOYMENT_NAME="${MODEL_DEPLOYMENT_NAME}" \
-    uv run --project . python evaluations/run_evals.py "$@"
+    "${UV_CMD}" run --project . python evaluations/run_evals.py "$@"
     ;;
   redteam)
     AGENT_URL="$(read_output triage_responses_url)"
@@ -80,7 +112,7 @@ case "${MODE}" in
     echo "Project:    ${PROJECT_ENDPOINT}"
     AGENT_URL="${AGENT_URL}" \
     AZURE_AI_PROJECT_ENDPOINT="${PROJECT_ENDPOINT}" \
-    uv run --project . python red_team/run_redteam.py "$@"
+    "${UV_CMD}" run --project . python red_team/run_redteam.py "$@"
     ;;
   *)
     echo "error: unknown mode '${MODE}'. Use 'agents', 'gateway', 'eval' or 'redteam'." >&2

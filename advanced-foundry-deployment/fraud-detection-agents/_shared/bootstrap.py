@@ -3,7 +3,7 @@
 Each agent's ``main.py`` defines its system prompt, then hands off here.
 Foundry's hosted runtime injects ``FOUNDRY_PROJECT_ENDPOINT``; Pulumi
 injects ``MODEL_DEPLOYMENT_NAME``, ``MCP_SERVER_URL``, and (for agents
-that need memory) ``FOUNDRY_MEMORY_STORE``.
+that need memory) ``MEMORY_STORE_NAME``.
 """
 
 from __future__ import annotations
@@ -141,9 +141,9 @@ def run_mcp_agent(
 
     context_providers: list[Any] = []
     if use_memory:
-        memory_store = os.environ.get("FOUNDRY_MEMORY_STORE")
+        memory_store = os.environ.get("MEMORY_STORE_NAME")
         if not memory_store:
-            print(f"[{agent_name}] WARN use_memory=True but FOUNDRY_MEMORY_STORE not set — skipping memory", flush=True)
+            print(f"[{agent_name}] WARN use_memory=True but MEMORY_STORE_NAME not set - skipping memory", flush=True)
         else:
             print(f"[{agent_name}] wiring FoundryMemoryProvider (store={memory_store})", flush=True)
             context_providers.append(

@@ -47,8 +47,7 @@ Resource graph (dependency order):
  18. AI Gateway ProjectConnection (category=ApiManagement)
  19. Foundry MI → APIM Reader
  19b. Foundry IQ — Storage + Search + Knowledge Source/Base + RemoteTool connection (v0.8.x)
- 20. ToolboxV2 (``fraud-ops``) — shared MCP bundle (v0.7.0)
- 21. Governed declarative agent (``fraud-gateway-agent``, kind=prompt) — attaches the toolbox + KB
+ 20. Governed declarative agent (``fraud-gateway-agent``, kind=prompt) — attaches MCP + KB
 
 See ``../README.md`` for the narrative, ``../../AGENTS.md`` for conventions.
 """
@@ -59,6 +58,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 
 import pulumi
@@ -78,6 +78,8 @@ from pulumi_azure_native import (
 )
 
 # ── Constants ──────────────────────────────────────────────────────────────
+config = pulumi.Config()
+
 LOCATION = "swedencentral"  # Foundry Agents control plane is region-gated; northcentralus isn't on the supported list (UI says "Unsupported region")
 RG_NAME = "rg-foundry-talk-adv-dev-2"  # bumped to dodge stuck RG/account in northcentralus
 ACR_NAME = "foundrytalkadvswe2"  # 5–50 alphanum, globally unique; region-suffixed
@@ -92,12 +94,11 @@ ACA_ENV_NAME = "cae-foundry-talk-adv"
 MCP_APP_NAME = "mcp-risk"
 MCP_CONNECTION_NAME = "mcp-risk-connection"
 MEMORY_STORE_NAME = "fraud_ops_memory"  # immutable — destroy+redeploy to rename
-APIM_NAME = "apim-foundry-hosted-adv-2"
+APIM_NAME = config.get("apimName") or "apim-foundry-hosted-adv-2"
 AI_GATEWAY_CONNECTION_NAME = "apim-gateway"
 GOVERNED_AGENT_NAME = "fraud-gateway-agent"
-TOOLBOX_NAME = "fraud-ops"
-SEARCH_NAME = "srch-foundrytalkadv2"  # 2-60 chars, lowercase + dashes, globally unique
-STORAGE_NAME = "stfoundrytalkadv2"  # 3-24 chars, lowercase alphanumeric, globally unique
+SEARCH_NAME = config.get("searchName") or "srch-foundrytalkadv2"  # 2-60 chars, lowercase + dashes, globally unique
+STORAGE_NAME = config.get("storageName") or "stfoundrytalkadv2"  # 3-24 chars, lowercase alphanumeric, globally unique
 POLICY_CONTAINER = "fraud-policies"
 KNOWLEDGE_SOURCE_NAME = "fraud-policies-ks"
 KNOWLEDGE_BASE_NAME = "fraud-policy-kb"
@@ -170,8 +171,11 @@ TOOL:
   ticket. This is destructive. Call exactly once per request.
 
 PROCESS:
-1. Call block_credit_card with the provided user_id and reason.
-2. Respond with the ticket ID and a 1-sentence confirmation.
+1. If the request does not include both a User ID and a reason, do not call
+    any tool. Reply exactly:
+    "ACTION_AGENT_REQUIRES_DIRECTIVE: provide a User ID and reason to block a card."
+2. Otherwise call block_credit_card with the provided user_id and reason.
+3. Respond with the ticket ID and a 1-sentence confirmation.
 """
 
 GOVERNED_AGENT_PROMPT = """\
@@ -236,20 +240,57 @@ STORAGE_BLOB_DATA_READER = "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1"
 STORAGE_BLOB_DATA_CONTRIBUTOR = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
 
 # ── Helpers ────────────────────────────────────────────────────────────────
-def _deployer_object_id() -> str:
-    client_id = os.environ.get("ARM_CLIENT_ID")
-    if not client_id:
-        raise RuntimeError(
-            "ARM_CLIENT_ID missing — ensure Pulumi.dev.yaml imports the "
-            "foundry-talk/dev ESC env (which re-exports Azure OIDC)."
-        )
-    r = subprocess.run(
-        ["az", "ad", "sp", "show", "--id", client_id, "--query", "id", "-o", "tsv"],
+def _az_executable() -> str:
+    for candidate in (
+        os.environ.get("AZURE_CLI_PATH"),
+        shutil.which("az"),
+        shutil.which("az.cmd"),
+        r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
+    ):
+        if candidate and pathlib.Path(candidate).exists():
+            return candidate
+
+    raise RuntimeError(
+        "Azure CLI executable not found. Install Azure CLI or set AZURE_CLI_PATH "
+        "to the full path of az/az.cmd."
+    )
+
+
+def _az_tsv(*args: str) -> str:
+    result = subprocess.run(
+        [_az_executable(), *args, "-o", "tsv"],
         check=True,
         capture_output=True,
         text=True,
     )
-    return r.stdout.strip()
+    value = result.stdout.strip()
+    if not value:
+        raise RuntimeError(f"Azure CLI returned no value for: az {' '.join(args)} -o tsv")
+    return value
+
+
+def _deployer_principal() -> tuple[str, str]:
+    client_id = os.environ.get("ARM_CLIENT_ID")
+    if client_id:
+        return (
+            _az_tsv("ad", "sp", "show", "--id", client_id, "--query", "id"),
+            "ServicePrincipal",
+        )
+
+    return (
+        _az_tsv("ad", "signed-in-user", "show", "--query", "id"),
+        "User",
+    )
+
+
+def _subscription_id() -> str:
+    return os.environ.get("ARM_SUBSCRIPTION_ID") or _az_tsv(
+        "account", "show", "--query", "id"
+    )
+
+
+def _use_azure_cli_auth() -> bool:
+    return not os.environ.get("ARM_CLIENT_ID")
 
 
 _HASH_EXCLUDES = (".venv", "__pycache__", "uv.lock")
@@ -472,13 +513,13 @@ capability_host = cognitiveservices.AccountCapabilityHost(
 # role. Cognitive Services User + Azure AI User stay for the vector-store
 # + memory-store + agent-create calls that the bridged provider makes
 # under our own identity.
-deployer_oid = _deployer_object_id()
-subscription_id = os.environ["ARM_SUBSCRIPTION_ID"]
+deployer_oid, deployer_principal_type = _deployer_principal()
+subscription_id = _subscription_id()
 
 deployer_cog = authorization.RoleAssignment(
     "deployer-cog-svc-user",
     principal_id=deployer_oid,
-    principal_type="ServicePrincipal",
+    principal_type=deployer_principal_type,
     role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{COGNITIVE_SERVICES_USER}",
     scope=account.id,
 )
@@ -486,7 +527,7 @@ deployer_cog = authorization.RoleAssignment(
 deployer_ai = authorization.RoleAssignment(
     "deployer-ai-user",
     principal_id=deployer_oid,
-    principal_type="ServicePrincipal",
+    principal_type=deployer_principal_type,
     role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{AZURE_AI_USER}",
     scope=account.id,
     opts=pulumi.ResourceOptions(depends_on=[deployer_cog]),
@@ -495,7 +536,7 @@ deployer_ai = authorization.RoleAssignment(
 deployer_pm = authorization.RoleAssignment(
     "deployer-ai-project-manager",
     principal_id=deployer_oid,
-    principal_type="ServicePrincipal",
+    principal_type=deployer_principal_type,
     role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{AZURE_AI_PROJECT_MANAGER}",
     scope=account.id,
     opts=pulumi.ResourceOptions(depends_on=[deployer_ai]),
@@ -509,7 +550,7 @@ deployer_pm = authorization.RoleAssignment(
 # stacks where no human is browsing. Multiple users → list comma-separated.
 _portal_user_ids = [
     s.strip()
-    for s in (pulumi.Config().get("portalUserObjectIds") or "").split(",")
+    for s in (config.get("portalUserObjectIds") or "").split(",")
     if s.strip()
 ]
 for _idx, _oid in enumerate(_portal_user_ids):
@@ -629,9 +670,7 @@ mcp_app = app.ContainerApp(
     opts=pulumi.ResourceOptions(depends_on=[aca_env]),
 )
 
-mcp_url = mcp_app.configuration.apply(
-    lambda c: f"https://{c.ingress.fqdn}/mcp" if c and c.ingress else ""
-)
+mcp_url = pulumi.Output.concat("https://", MCP_APP_NAME, ".", aca_env.default_domain, "/mcp")
 
 # ── 12. ProjectConnection → MCP ────────────────────────────────────────────
 # The Investigator agent resolves this connection by ID to build its MCP
@@ -769,6 +808,7 @@ project_endpoint = f"https://{ACCOUNT_NAME}.services.ai.azure.com/api/projects/{
 foundry_provider = foundry.Provider(
     "foundry",
     project_endpoint=project_endpoint,
+    use_azure_cli=_use_azure_cli_auth(),
     opts=pulumi.ResourceOptions(
         depends_on=[
             chat_deployment,
@@ -806,7 +846,7 @@ memory_store = foundry.MemoryStoreV2(
 #   FOUNDRY_PROJECT_ENDPOINT, FOUNDRY_PROJECT_ARM_ID, FOUNDRY_AGENT_NAME,
 #   FOUNDRY_AGENT_VERSION, FOUNDRY_AGENT_SESSION_ID,
 #   APPLICATIONINSIGHTS_CONNECTION_STRING.
-# We supply MODEL_DEPLOYMENT_NAME, FOUNDRY_MEMORY_STORE, and any
+# We supply MODEL_DEPLOYMENT_NAME, MEMORY_STORE_NAME, and any
 # sibling-endpoint URLs.
 
 # Responses endpoints Foundry exposes for each hosted agent.
@@ -862,7 +902,7 @@ action_agent = foundry.AgentV2(
     environment_variables={
         "MODEL_DEPLOYMENT_NAME": CHAT_MODEL_DEPLOYMENT,
         "MCP_SERVER_URL": mcp_url,
-        "FOUNDRY_MEMORY_STORE": MEMORY_STORE_NAME,
+        "MEMORY_STORE_NAME": MEMORY_STORE_NAME,
     },
     warmup=True,
     warmup_timeout="5m",
@@ -895,7 +935,7 @@ triage_agent = foundry.AgentV2(
     environment_variables={
         "MODEL_DEPLOYMENT_NAME": CHAT_MODEL_DEPLOYMENT,
         "MCP_SERVER_URL": mcp_url,
-        "FOUNDRY_MEMORY_STORE": MEMORY_STORE_NAME,
+        "MEMORY_STORE_NAME": MEMORY_STORE_NAME,
     },
     warmup=True,
     warmup_timeout="5m",
@@ -998,8 +1038,8 @@ foundry_mi_apim_reader = authorization.RoleAssignment(
 # project level. A UI client needs an HTTP entry point too, so we expose a
 # thin APIM API that proxies requests to the Foundry agent runtime
 # (Responses API). APIM authenticates the caller via subscription key,
-# mints a managed-identity token for ``https://ai.azure.com/``, and forwards
-# the call to the per-agent endpoint.
+# preserves the caller's Entra bearer token, and forwards the call to the
+# per-agent endpoint.
 #
 # UI flow:
 #     POST {apim_gateway_url}/foundry/agents/{agent}/responses
@@ -1009,7 +1049,7 @@ foundry_mi_apim_reader = authorization.RoleAssignment(
 # APIM rewrites the path to:
 #     POST https://{account}.services.ai.azure.com/api/projects/{project}
 #          /agents/{agent}/endpoint/protocols/openai/v1/responses
-# and adds Authorization: Bearer <APIM-MI token>.
+# with the caller's Authorization header preserved.
 foundry_api = apimanagement.Api(
     "fraud-gateway-api",
     api_id="foundry",
@@ -1046,9 +1086,12 @@ apimanagement.ApiOperation(
 _foundry_api_policy_xml = f"""<policies>
   <inbound>
     <base />
+        <rate-limit-by-key calls="5" renewal-period="30" counter-key="@(context.Subscription.Id)" />
     <set-backend-service base-url="https://{ACCOUNT_NAME}.services.ai.azure.com/api/projects/{PROJECT_NAME}" />
-    <rewrite-uri template="/agents/{{agent}}/endpoint/protocols/openai/v1/responses" copy-unmatched-params="true" />
-    <authentication-managed-identity resource="https://ai.azure.com/" />
+        <rewrite-uri template="/agents/{{agent}}/endpoint/protocols/openai/responses" copy-unmatched-params="false" />
+        <set-query-parameter name="api-version" exists-action="override">
+            <value>v1</value>
+        </set-query-parameter>
     <set-header name="x-ms-foundry-source" exists-action="override">
       <value>apim-fraud-gateway</value>
     </set-header>
@@ -1232,7 +1275,7 @@ project_mi_search_reader = project_mi_search_service_contributor
 deployer_search_contributor = authorization.RoleAssignment(
     "deployer-search-contributor",
     principal_id=deployer_oid,
-    principal_type="ServicePrincipal",
+    principal_type=deployer_principal_type,
     role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{SEARCH_SERVICE_CONTRIBUTOR}",
     scope=search_service.id,
     opts=pulumi.ResourceOptions(depends_on=[search_service]),
@@ -1241,7 +1284,7 @@ deployer_search_contributor = authorization.RoleAssignment(
 deployer_search_index_contributor = authorization.RoleAssignment(
     "deployer-search-index-contributor",
     principal_id=deployer_oid,
-    principal_type="ServicePrincipal",
+    principal_type=deployer_principal_type,
     role_definition_id=f"/subscriptions/{subscription_id}/providers/Microsoft.Authorization/roleDefinitions/{SEARCH_INDEX_DATA_CONTRIBUTOR}",
     scope=search_service.id,
     opts=pulumi.ResourceOptions(depends_on=[search_service, deployer_search_contributor]),
@@ -1361,6 +1404,11 @@ fraud_knowledge_base = foundry.KnowledgeBase(
     ),
 )
 
+knowledge_base_mcp_endpoint = pulumi.Output.concat(
+    "https://", SEARCH_NAME, ".search.windows.net/knowledgebases/",
+    KNOWLEDGE_BASE_NAME, "/mcp?api-version=2025-11-01-preview",
+)
+
 # RemoteTool ProjectConnection — Foundry agents authenticate to the KB MCP
 # endpoint via the project MI. audience=https://search.azure.com/ tells
 # Foundry which Entra audience to mint the token for.
@@ -1373,7 +1421,7 @@ kb_connection = cognitiveservices.ProjectConnection(
     properties={
         "category": "RemoteTool",
         "authType": "ProjectManagedIdentity",
-        "target": fraud_knowledge_base.mcp_endpoint,
+        "target": knowledge_base_mcp_endpoint,
         "isSharedToAll": True,
         "audience": "https://search.azure.com/",
         "metadata": {"ApiType": "Azure"},
@@ -1412,69 +1460,10 @@ fraud_policies_project_index = foundry.ProjectIndex(
     ),
 )
 
-# ── 20. Toolbox — shared MCP bundle ────────────────────────────────────────
-# Wrap the aurora-risk MCP server in a project-scoped Toolbox so other
-# declarative agents in this project can attach the same upstream by pointing
-# a single ``mcp`` tool at ``consumer_endpoint``. ``function`` and
-# ``memory_search`` are intentionally NOT in the toolbox — Foundry's toolset
-# API only allows mcp / web_search / azure_ai_search / openapi / a2a_preview
-# / code_interpreter / file_search; agent-specific tools stay inline on the
-# agent. v0.7.0 doc-recommended pattern: pass the connection's *name* (not
-# full ARM ID) as project_connection_id.
-fraud_ops_toolbox = foundry.ToolboxV2(
-    "fraud-ops-toolbox",
-    name=TOOLBOX_NAME,
-    description="Shared MCP bundle for fraud-triage agents: aurora-risk scoring + card-block actions.",
-    tools=[
-        foundry.ToolboxV2ToolArgs(
-            type="mcp",
-            mcp=foundry.ToolboxV2ToolMcpArgs(
-                server_label="aurora-risk",
-                server_url=mcp_url,
-                project_connection_id=mcp_connection.name,
-                require_approval="never",
-            ),
-        ),
-    ],
-    opts=pulumi.ResourceOptions(
-        provider=foundry_provider,
-        depends_on=[
-            mcp_connection,
-            chat_deployment,
-        ],
-    ),
-)
-
-# RemoteTool connection so the agent runtime can authenticate when it calls
-# the toolbox's own consumer endpoint. Without this, Foundry tries to call
-# ``services.ai.azure.com/.../toolboxes/.../mcp`` with no token and APIM
-# rejects with 401 ("invalid subscription key"). ProjectManagedIdentity +
-# audience=https://ai.azure.com/ tells Foundry to mint an Entra token from
-# the project MI for the call.
-toolbox_connection = cognitiveservices.ProjectConnection(
-    "toolbox-connection",
-    account_name=account.name,
-    project_name=PROJECT_NAME,
-    resource_group_name=rg.name,
-    connection_name="fraud-ops-toolbox-conn",
-    properties={
-        "category": "RemoteTool",
-        "authType": "ProjectManagedIdentity",
-        "target": fraud_ops_toolbox.consumer_endpoint,
-        "isSharedToAll": True,
-        "audience": "https://ai.azure.com/",
-        "metadata": {"ApiType": "Azure"},
-    },
-    opts=pulumi.ResourceOptions(
-        parent=project,
-        depends_on=[fraud_ops_toolbox, project_mi_self_ai_user],
-    ),
-)
-
-# ── 21. Governed declarative agent — `fraud-gateway-agent` ─────────────────
+# ── 20. Governed declarative agent — `fraud-gateway-agent` ─────────────────
 # A ``kind=prompt`` sibling that demonstrates APIM-routed model traffic.
-# Attaches the shared toolbox for MCP access and keeps ``function`` +
-# ``memory_search`` inline (those types aren't allowed in toolboxes).
+# Attaches the shared MCP project connection directly and keeps ``function`` +
+# ``memory_search`` inline.
 governed_agent = foundry.AgentV2(
     "fraud-gateway-agent",
     name=GOVERNED_AGENT_NAME,
@@ -1496,15 +1485,10 @@ governed_agent = foundry.AgentV2(
         foundry.AgentV2ToolArgs(
             type="mcp",
             mcp=foundry.AgentV2ToolMcpArgs(
-                server_label=TOOLBOX_NAME,
-                server_url=fraud_ops_toolbox.consumer_endpoint,
-                project_connection_id=toolbox_connection.name,
+                server_label="aurora-risk",
+                server_url=mcp_url,
+                project_connection_id=mcp_connection.name,
                 require_approval="never",
-                # Foundry's runtime doesn't auto-add the toolbox preview
-                # opt-in header on prompt-agent dispatch yet. Set it on the
-                # tool definition so it's forwarded on every call. Workaround
-                # — once the runtime auto-injects, this can be dropped.
-                headers={"Foundry-Features": "Toolboxes=V1Preview"},
             ),
         ),
         foundry.AgentV2ToolArgs(
@@ -1520,7 +1504,7 @@ governed_agent = foundry.AgentV2(
         foundry.AgentV2ToolArgs(
             type="knowledge_base",
             knowledge_base=foundry.AgentV2ToolKnowledgeBaseArgs(
-                knowledge_base_endpoint=fraud_knowledge_base.mcp_endpoint,
+                knowledge_base_endpoint=knowledge_base_mcp_endpoint,
                 project_connection_id=kb_connection.name,
             ),
         ),
@@ -1529,8 +1513,7 @@ governed_agent = foundry.AgentV2(
         provider=foundry_provider,
         depends_on=[
             ai_gateway_connection,
-            fraud_ops_toolbox,
-            toolbox_connection,
+            mcp_connection,
             fraud_knowledge_base,
             kb_connection,
             memory_store,
@@ -1563,6 +1546,7 @@ pulumi.export("application_insights_connection_string", app_insights.connection_
 pulumi.export("apim_name", apim.name)
 pulumi.export("apim_gateway_url", apim.gateway_url)
 pulumi.export("ai_gateway_connection_name", ai_gateway_connection.name)
+pulumi.export("mcp_connection_name", mcp_connection.name)
 pulumi.export("ui_api_base_url", ui_api_base_url)
 pulumi.export("ui_api_responses_template", pulumi.Output.concat(
     ui_api_base_url, "/agents/{agent}/responses"
@@ -1583,13 +1567,10 @@ pulumi.export(
     ),
 )
 pulumi.export("governed_agent_name", governed_agent.name)
-pulumi.export("toolbox_name", fraud_ops_toolbox.name)
-pulumi.export("toolbox_consumer_endpoint", fraud_ops_toolbox.consumer_endpoint)
-pulumi.export("toolbox_versioned_endpoint", fraud_ops_toolbox.versioned_endpoint)
 pulumi.export("search_service_name", search_service.name)
 pulumi.export("storage_account_name", storage_account.name)
 pulumi.export("knowledge_source_name", fraud_knowledge_source.name)
 pulumi.export("knowledge_base_name", fraud_knowledge_base.name)
-pulumi.export("knowledge_base_mcp_endpoint", fraud_knowledge_base.mcp_endpoint)
+pulumi.export("knowledge_base_mcp_endpoint", knowledge_base_mcp_endpoint)
 pulumi.export("kb_connection_name", kb_connection.name)
 pulumi.export("project_index_name", fraud_policies_project_index.name)

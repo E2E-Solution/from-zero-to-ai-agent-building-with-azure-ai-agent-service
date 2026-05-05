@@ -176,8 +176,18 @@ def main() -> int:
     print("Polling for completion (typically 1–3 minutes)", end="", flush=True)
 
     # 6. Poll until done.
+    transient_not_found = 0
     while True:
-        run = openai_client.evals.runs.retrieve(run_id=eval_run.id, eval_id=evaluation.id)
+        try:
+            run = openai_client.evals.runs.retrieve(run_id=eval_run.id, eval_id=evaluation.id)
+            transient_not_found = 0
+        except Exception as e:
+            if getattr(e, "status_code", None) == 404 and transient_not_found < 6:
+                transient_not_found += 1
+                print("?", end="", flush=True)
+                time.sleep(10)
+                continue
+            raise
         if run.status in ("completed", "failed", "canceled"):
             break
         print(".", end="", flush=True)

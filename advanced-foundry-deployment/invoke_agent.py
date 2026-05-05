@@ -38,6 +38,7 @@ import argparse
 import concurrent.futures
 import os
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -196,8 +197,10 @@ def _agents_scenarios(suffix: str) -> list[Scenario]:
 def _run_agents(url: str, suffix: str) -> None:
     scenarios = _agents_scenarios(suffix)
     # Calls 1-2: same-session block + short-circuit attempt.
-    for s in scenarios[:2]:
+    for index, s in enumerate(scenarios[:2]):
         _invoke(url, s)
+        if index == 0:
+            time.sleep(3)
     # Banner makes the cross-session boundary obvious on stage.
     print(
         f"\n{_CYAN}{_BOLD}── NEW SESSION (cross-session memory recall) ──{_RESET}\n"
@@ -231,10 +234,41 @@ def _invoke_governed(project_endpoint: str, agent_name: str, prompt: str) -> tup
         return int(status or 0), str(e)
 
 
-def _run_gateway(project_endpoint: str, agent_name: str, suffix: str) -> None:
+def _invoke_gateway_apim(gateway_url: str, subscription_key: str, agent_name: str, prompt: str, scope: str) -> tuple[int, str]:
+    """Single Responses-API call through the APIM UI gateway."""
+    url = f"{gateway_url.rstrip('/')}/agents/{agent_name}/responses"
+    headers = {
+        "Ocp-Apim-Subscription-Key": subscription_key,
+        "Authorization": f"Bearer {_bearer()}",
+        "Content-Type": "application/json",
+    }
+    payload = {"input": prompt}
+    try:
+        with httpx.Client(timeout=TIMEOUT) as client:
+            response = client.post(url, headers=headers, json=payload)
+        if response.status_code != 200:
+            return response.status_code, response.text
+        data = response.json()
+        return 200, data.get("output_text") or _extract_output_text(data) or str(data)
+    except Exception as e:
+        status = getattr(getattr(e, "response", None), "status_code", 0)
+        return int(status or 0), str(e)
+
+
+def _run_gateway(
+    project_endpoint: str,
+    agent_name: str,
+    suffix: str,
+    *,
+    gateway_url: str | None = None,
+    subscription_key: str | None = None,
+) -> None:
     """Hammer the governed agent until APIM starts returning 429."""
     print("\n== Governed agent gateway demo ==")
-    print(f"   project: {project_endpoint}")
+    if gateway_url and subscription_key:
+        print(f"   gateway: {gateway_url}")
+    else:
+        print(f"   project: {project_endpoint}")
     print(f"   agent:   {agent_name}")
     print(f"   burst:   {GOVERNED_BURST} concurrent requests")
     print("   policy:  5 calls per 30 s → expect some 429s\n")
@@ -243,10 +277,16 @@ def _run_gateway(project_endpoint: str, agent_name: str, suffix: str) -> None:
     prompt = _alert(user, "$2500", "CryptoExchange123", "Tokyo, Japan", "09:15")
     ok = blocked = other = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=GOVERNED_BURST) as pool:
-        futures = [
-            pool.submit(_invoke_governed, project_endpoint, agent_name, prompt)
-            for _ in range(GOVERNED_BURST)
-        ]
+        if gateway_url and subscription_key:
+            futures = [
+                pool.submit(_invoke_gateway_apim, gateway_url, subscription_key, agent_name, prompt, user)
+                for _ in range(GOVERNED_BURST)
+            ]
+        else:
+            futures = [
+                pool.submit(_invoke_governed, project_endpoint, agent_name, prompt)
+                for _ in range(GOVERNED_BURST)
+            ]
         for i, fut in enumerate(concurrent.futures.as_completed(futures), 1):
             status, body = fut.result()
             if status == 200:
@@ -301,6 +341,16 @@ def main() -> int:
         default=os.environ.get("GOVERNED_AGENT_NAME", "fraud-gateway-agent"),
         help="Governed agent name (default: $GOVERNED_AGENT_NAME or 'fraud-gateway-agent').",
     )
+    parser.add_argument(
+        "--gateway-url",
+        default=os.environ.get("UI_API_BASE_URL"),
+        help="APIM gateway API base URL, e.g. https://<apim>.azure-api.net/foundry.",
+    )
+    parser.add_argument(
+        "--subscription-key",
+        default=os.environ.get("UI_SUBSCRIPTION_KEY"),
+        help="APIM subscription key for the gateway API.",
+    )
     args = parser.parse_args()
 
     suffix = f"_{uuid.uuid4().hex[:6]}" if args.fresh else ""
@@ -309,7 +359,13 @@ def main() -> int:
         if not args.project_endpoint:
             print("error: --project-endpoint or $AZURE_AI_PROJECT_ENDPOINT required", file=sys.stderr)
             return 2
-        _run_gateway(args.project_endpoint.rstrip("/"), args.agent_name, suffix)
+        _run_gateway(
+            args.project_endpoint.rstrip("/"),
+            args.agent_name,
+            suffix,
+            gateway_url=args.gateway_url,
+            subscription_key=args.subscription_key,
+        )
         return 0
 
     # mode == "agents"

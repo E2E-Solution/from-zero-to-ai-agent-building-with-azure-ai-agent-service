@@ -191,8 +191,7 @@ All four commands read stack outputs via `pulumi stack output`, so no env var ma
 | `app:ManagedEnvironment` + `app:ContainerApp` | Hosts the custom MCP risk server. |
 | `cognitiveservices:ProjectConnection` (`category=CustomKeys`, `authType=AAD`) | MCP endpoint connection so agents can authenticate to the MCP risk server. |
 | `azurefoundry:MemoryStoreV2` | Long-term semantic memory; referenced by the declarative `fraud-gateway-agent`. |
-| **`azurefoundry:ToolboxV2`** | **Project-scoped MCP bundle (`fraud-ops`). Wraps the aurora-risk MCP server in one consumer endpoint that multiple agents can attach.** |
-| **`cognitiveservices:ProjectConnection`** (`category=RemoteTool`, `authType=ProjectManagedIdentity`) × 2 | **One for the toolbox endpoint (`Foundry-Features: Toolboxes=V1Preview` workaround), one for the KB MCP endpoint.** |
+| **`cognitiveservices:ProjectConnection`** (`category=RemoteTool`, `authType=ProjectManagedIdentity`) | **RemoteTool connection for the KB MCP endpoint. The governed agent attaches the custom MCP server through the shared MCP project connection directly.** |
 | **`storage:StorageAccount` + `storage:BlobContainer` + `storage:Blob` × 4** | **Fraud-policy markdown corpus (lifted from Stage 2's `fraud-policies/`).** |
 | **`search:Service`** (Standard tier, system-assigned MI, semantic ranker, Entra-RBAC enabled) | **Underlying Azure AI Search service for Foundry IQ.** |
 | **`authorization:RoleAssignment` × 4 on Search** | **Search MI → CognitiveServicesUser on Foundry account + StorageBlobDataReader on storage. Project MI → SearchIndexDataContributor + SearchServiceContributor (both required for keyless retrieval at runtime).** |
@@ -204,7 +203,7 @@ All four commands read stack outputs via `pulumi stack output`, so no env var ma
 | **`azurefoundry:AgentV2` × 3 (`kind=hosted`)** | **`fraud-triage`, `investigator-agent`, `fraud-action`.** Each declares `container_protocol_versions=[{responses,1.0.0}]`. Image, CPU, memory supplied; Foundry orchestrates the sandbox. |
 | `apimanagement:ApiManagementService` (Basic v2) | APIM backing Foundry's AI Gateway. |
 | `cognitiveservices:ProjectConnection` (`category=ApiManagement`) | Enables AI Gateway for this project. |
-| `azurefoundry:AgentV2` `fraud-gateway-agent` (`kind=prompt`) | Declarative governance agent — function + mcp(toolbox + `Foundry-Features` header workaround) + memory_search + knowledge_base tools. |
+| `azurefoundry:AgentV2` `fraud-gateway-agent` (`kind=prompt`) | Declarative governance agent — function + direct MCP + memory_search + knowledge_base tools. |
 
 ## Bridged provider — what we depend on
 
@@ -212,7 +211,7 @@ Pinned at `dirien/azurefoundry` v0.8.4. Resources used:
 
 - `AgentV2` (kind=hosted + kind=prompt) — including `headers` + `allowed_tools` on `mcp` tool blocks (added v0.8.1).
 - `MemoryStoreV2`.
-- `ToolboxV2` (added v0.7.0).
+- `ToolboxV2` (added v0.7.0, currently bypassed by direct MCP attachment because of a preview provider conversion issue).
 - `KnowledgeSource`, `KnowledgeBase` (added v0.8.0).
 - `ProjectIndex` (added v0.8.2; PUT→PATCH routing fix v0.8.3; flat camelCase wire body fix v0.8.4).
 
@@ -220,13 +219,10 @@ Pinned at `dirien/azurefoundry` v0.8.4. Resources used:
 
 These are documented here so you don't burn hours re-learning them:
 
-1. **Toolbox preview opt-in header isn't auto-injected at runtime.** When a
-   `kind=prompt` agent is wired to consume an `azurefoundry_toolbox_v2.consumer_endpoint`,
-   Foundry's runtime calls the toolbox MCP endpoint without the
-   `Foundry-Features: Toolboxes=V1Preview` header → HTTP 403. Workaround:
-   set the header explicitly on the agent's `mcp` tool block via the
-   `headers` map (added in v0.8.1). See `__main__.py` around the
-   governed agent's tool list.
+1. **ToolboxV2 preview can fail during Pulumi provider conversion.** If
+   `azurefoundry_toolbox_v2` fails with a `knowledge_base` struct/object
+   mismatch, attach the governed prompt agent directly to the custom MCP
+   project connection and keep KB access as its own `knowledge_base` tool.
 
 2. **Toolbox doesn't accept all tool kinds.** Foundry's toolset API only
    allows `mcp / web_search / azure_ai_search / openapi / a2a_preview /

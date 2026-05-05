@@ -87,6 +87,16 @@ def _normalize(name: str) -> str:
     return name.lower().replace(" ", "_").replace("-", "_")
 
 
+def _profile_for_user(user_id: str) -> dict | None:
+    profile = USER_RISK_PROFILES.get(user_id)
+    if profile:
+        return profile
+    for known_user_id, known_profile in USER_RISK_PROFILES.items():
+        if user_id.startswith(f"{known_user_id}_"):
+            return known_profile
+    return None
+
+
 def _amount_anomaly(amount: float, typical: tuple[int, int]) -> int:
     lo, hi = typical
     if lo <= amount <= hi:
@@ -112,7 +122,7 @@ def calculate_risk_score(user_id: str, amount: float, merchant: str, location: s
     Returns a dict with ``score``, ``factors``, ``recommendation`` (APPROVE / REVIEW / BLOCK),
     ``user_name``, and human-readable ``details``.
     """
-    profile = USER_RISK_PROFILES.get(user_id)
+    profile = _profile_for_user(user_id)
     if not profile:
         return {
             "score": 50,
@@ -174,7 +184,7 @@ def calculate_risk_score(user_id: str, amount: float, merchant: str, location: s
 @mcp.tool
 def get_fraud_indicators(user_id: str) -> dict:
     """Return enriched fraud indicators and chargeback history for a user."""
-    profile = USER_RISK_PROFILES.get(user_id)
+    profile = _profile_for_user(user_id)
     if not profile:
         return {
             "user_id": user_id,
