@@ -2,4 +2,3 @@ environment:
   - foundry-talk/dev
 config:
   azure-native:location: swedencentral
-  foundry-talk-advanced:portalUserObjectIds: 72ed2f3c-e70f-4984-81d9-7d105e659086

@@ -81,9 +81,9 @@ from pulumi_azure_native import (
 config = pulumi.Config()
 
 LOCATION = "swedencentral"  # Foundry Agents control plane is region-gated; northcentralus isn't on the supported list (UI says "Unsupported region")
-RG_NAME = "rg-foundry-talk-adv-dev-2"  # bumped to dodge stuck RG/account in northcentralus
-ACR_NAME = "foundrytalkadvswe2"  # 5–50 alphanum, globally unique; region-suffixed
-ACCOUNT_NAME = "foundry-talk-adv-dev-2"
+RG_NAME = config.get("resourceGroupName") or "rg-foundry-talk-adv-dev"
+ACR_NAME = config.get("acrName") or "foundrytalkadv"  # 5–50 alphanum, globally unique; override if unavailable
+ACCOUNT_NAME = config.get("accountName") or "foundry-talk-adv-dev"
 PROJECT_NAME = "fraud-detection"
 CHAT_MODEL_DEPLOYMENT = "gpt-4o-mini"
 EMBEDDING_MODEL_DEPLOYMENT = "text-embedding-3-small"
@@ -94,11 +94,11 @@ ACA_ENV_NAME = "cae-foundry-talk-adv"
 MCP_APP_NAME = "mcp-risk"
 MCP_CONNECTION_NAME = "mcp-risk-connection"
 MEMORY_STORE_NAME = "fraud_ops_memory"  # immutable — destroy+redeploy to rename
-APIM_NAME = config.get("apimName") or "apim-foundry-hosted-adv-2"
+APIM_NAME = config.get("apimName") or "apim-foundry-hosted-adv"
 AI_GATEWAY_CONNECTION_NAME = "apim-gateway"
 GOVERNED_AGENT_NAME = "fraud-gateway-agent"
-SEARCH_NAME = config.get("searchName") or "srch-foundrytalkadv2"  # 2-60 chars, lowercase + dashes, globally unique
-STORAGE_NAME = config.get("storageName") or "stfoundrytalkadv2"  # 3-24 chars, lowercase alphanumeric, globally unique
+SEARCH_NAME = config.get("searchName") or "srch-foundrytalkadv"  # 2-60 chars, lowercase + dashes, globally unique
+STORAGE_NAME = config.get("storageName") or "stfoundrytalkadv"  # 3-24 chars, lowercase alphanumeric, globally unique
 POLICY_CONTAINER = "fraud-policies"
 KNOWLEDGE_SOURCE_NAME = "fraud-policies-ks"
 KNOWLEDGE_BASE_NAME = "fraud-policy-kb"

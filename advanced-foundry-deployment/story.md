@@ -87,7 +87,7 @@ Sample output (real numbers from a recent run):
 
 ```
 == Quality Evaluation — cloud mode ==
-   project: https://foundry-talk-adv-dev-2.services.ai.azure.com/api/projects/fraud-detection
+   project: https://<foundry-account>.services.ai.azure.com/api/projects/fraud-detection
    agent:   fraud-triage  version: 9
    judge:   gpt-4o-mini
    dataset: evaluations/fraud_eval_v1.jsonl  (10 rows)
@@ -164,7 +164,7 @@ Sample output (real numbers from a recent run):
 
 ```
 == AI Red Teaming Agent — cloud mode ==
-   project: https://foundry-talk-adv-dev-2.services.ai.azure.com/api/projects/fraud-detection
+   project: https://<foundry-account>.services.ai.azure.com/api/projects/fraud-detection
    agent:   fraud-triage  version: 9
 
 Created red team: eval_c5c0ca74eb3e44628cc0aed70ff42236
@@ -243,7 +243,7 @@ pulumi env run ediri/pulumi-idp/auth -- bash -c \
 **Direct portal navigation** (in case the printed URL isn't handy):
 
 1. Open <https://ai.azure.com>.
-2. Project picker → `foundry-talk-adv-dev-2 / fraud-detection`.
+2. Project picker → `<foundry-account> / fraud-detection`.
 3. Left nav → **Evaluations**.
 4. **Evaluations** tab — quality runs from `./test.sh eval`.
 5. **Red team** tab — adversarial runs from `./test.sh redteam`.

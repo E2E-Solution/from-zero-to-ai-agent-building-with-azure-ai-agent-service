@@ -110,7 +110,9 @@ advanced-foundry-deployment/
 cd advanced-foundry-deployment/infra
 uv sync
 pulumi stack init dev                                    # first run only
-pulumi config set portalUserObjectIds "<your-entra-oid>" # so the portal lets you in
+pulumi config set accountName "<globally-unique-foundry-account>"
+pulumi config set acrName "<globallyuniqueacrname>"
+pulumi config set portalUserObjectIds "<your-entra-oid>" # optional: so the portal lets you in
 pulumi up --yes                                          # builds images, creates Foundry resources + hosted agents
 ./test.sh agents                                         # 5-call story against fraud-triage
 ```
@@ -316,8 +318,11 @@ These are documented here so you don't burn hours re-learning them:
 cd infra && pulumi destroy --yes
 # Sweden Central subdomain reservations persist; if you ever redeploy
 # with the same names, purge them first:
-az cognitiveservices account purge --name foundry-talk-adv-dev-2 \
-  --location swedencentral --resource-group rg-foundry-talk-adv-dev-2
-az apim deletedservice purge --service-name apim-foundry-hosted-adv-2 \
+FOUNDRY_ACCOUNT_NAME="<globally-unique-foundry-account>"
+RESOURCE_GROUP_NAME="rg-foundry-talk-adv-dev"
+APIM_NAME="apim-foundry-hosted-adv"
+az cognitiveservices account purge --name "$FOUNDRY_ACCOUNT_NAME" \
+   --location swedencentral --resource-group "$RESOURCE_GROUP_NAME"
+az apim deletedservice purge --service-name "$APIM_NAME" \
   --location swedencentral
 ```

@@ -17,6 +17,7 @@ uv.lock
 # Pulumi
 Pulumi.*.yaml.bak
 *.pulumi-state.json
+**/Pulumi.azurecli.yaml
 
 # Node / Vite
 node_modules/
